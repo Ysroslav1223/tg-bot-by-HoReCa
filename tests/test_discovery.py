@@ -1,12 +1,14 @@
-import sqlite3
+import os
 import unittest
 from dataclasses import replace
 from datetime import date
 from unittest.mock import Mock
 
+import psycopg
+
 from app.discovery.domain import Finding, Place, Report
 from app.discovery.service import Discovery, ResearchError
-from app.discovery.storage import SQLiteLeads
+from app.discovery.storage import PostgresLeads
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -28,15 +30,31 @@ class DiscoveryTests(unittest.TestCase):
         self.assertFalse(replace(self.report, finding=reopening).qualifies(self.today))
 
     def test_failed_card_does_not_block_next_or_duplicate_existing_lead(self):
-        db = sqlite3.connect(":memory:")
-        self.addCleanup(db.close)
-        store = SQLiteLeads(db)
+        store = Mock()
+        store.contains.side_effect = [False, False, True]
+        store.insert.return_value = True
         error = ResearchError("provider unavailable")
         research = Mock(side_effect=[error, self.report])
         discovery = Discovery(store, research, self.today)
         places = [replace(self.place, id="2"), self.place, self.place]
         self.assertEqual(list(discovery.run(places, 3)), [error, self.report])
-        retry = Discovery(SQLiteLeads(db), research, self.today)
+        retry = Discovery(store, research, self.today)
         self.assertEqual(list(retry.run([self.place], 3)), [])
         self.assertEqual(research.call_count, 2)
-        self.assertFalse(store.insert(self.report))
+        store.insert.assert_called_once_with(self.report)
+
+    @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "requires TEST_DATABASE_URL")
+    def test_postgres_deduplication_and_demo_isolation(self):
+        with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as db:
+            with db.transaction(force_rollback=True):
+                db.execute("CREATE SCHEMA discovery_test")
+                db.execute("SET LOCAL search_path TO discovery_test")
+                live = PostgresLeads(db, demo=False)
+                demo = PostgresLeads(db, demo=True)
+                self.assertTrue(live.insert(self.report))
+                self.assertTrue(live.contains(self.place.id))
+                self.assertFalse(live.insert(self.report))
+                self.assertFalse(demo.contains(self.place.id))
+                self.assertTrue(demo.insert(self.report))
+                row = db.execute("SELECT payload FROM horeca_leads WHERE NOT demo").fetchone()
+                self.assertEqual(row[0]["finding"]["opened"], "2024-02-29")

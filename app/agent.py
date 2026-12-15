@@ -1,20 +1,18 @@
 """Run with python -m app.agent --demo or --city-id ID --query кафе."""
 import argparse
 import os
-import sqlite3
 import sys
-from contextlib import closing
 from datetime import date
-from pathlib import Path
 
 import httpx
+import psycopg
 from dotenv import load_dotenv
 
 from .discovery.demo import demo_places, demo_report
 from .discovery.domain import cutoff
 from .discovery.maps import candidates
 from .discovery.service import Discovery, ResearchError
-from .discovery.storage import SQLiteLeads, serialize
+from .discovery.storage import PostgresLeads, serialize
 
 
 def run(args, db):
@@ -29,7 +27,7 @@ def run(args, db):
                             os.environ["DGIS_API_KEY"])
         research = build_graph(os.getenv("AGENT_MODEL") or "gpt-4.1-mini")
 
-    discovery = Discovery(SQLiteLeads(db), research, today)
+    discovery = Discovery(PostgresLeads(db, demo=args.demo), research, today)
     count = 0
     for result in discovery.run(places, args.limit):
         if isinstance(result, ResearchError):
@@ -58,12 +56,14 @@ def main():
         for name in ("DGIS_API_KEY", "OPENAI_API_KEY"):
             if not os.getenv(name):
                 parser.error(f"Укажи {name} в .env")
-    folder = Path(__file__).resolve().parents[1] / "data"
-    folder.mkdir(exist_ok=True)
-    database = folder / ("demo.db" if args.demo else "leads.db")
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        parser.error("Укажи DATABASE_URL в .env")
     try:
-        with closing(sqlite3.connect(database)) as db:
+        with psycopg.connect(database_url, autocommit=True, connect_timeout=5) as db:
             return run(args, db)
+    except psycopg.Error as exc:
+        parser.error(f"Ошибка PostgreSQL ({type(exc).__name__}). Проверь DATABASE_URL и доступ к базе.")
     except httpx.HTTPError as exc:
         parser.error(f"Ошибка связи с 2ГИС: {type(exc).__name__}")
     except RuntimeError as exc:
