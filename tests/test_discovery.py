@@ -96,6 +96,23 @@ class StorageTests(unittest.TestCase):
                     JOIN organizations o ON o.id=c.organization_id WHERE c.external_id=%s
                 """, (str(i),)).fetchall(), [(expected, expected)])
 
+    def test_diagnostics_do_not_replace_organization_status(self):
+        store = PostgresLeads(self.db, demo=False)
+        for i, (result, status, diagnostic) in enumerate([
+            (ReviewOutcome.CONFLICT, "CONFLICT", "CONFLICT"),
+            (ReviewOutcome.REJECTED, "REJECTED", "REJECTED"),
+            (ResearchError("provider unavailable", status="API_ERROR"), "INCOMPLETE", "API_ERROR"),
+        ]):
+            place = Place(str(i), "Coffee", f"Street {i}")
+            discovery = Discovery(store, Mock(side_effect=[result]), DiscoveryTests.today, diagnostics=True)
+            self.assertFalse(any(isinstance(r, Report) for r in discovery.run([place], 1)))
+            self.assertEqual(self.db.execute("""
+                SELECT o.status, c.processing_status, v.status, length(v.explanation)>0
+                FROM organizations o JOIN incoming_candidates c ON c.organization_id=o.id
+                JOIN verification_results v ON v.organization_id=o.id
+                WHERE c.external_id=%s AND v.field_name='discovery'
+            """, (str(i),)).fetchall(), [(status, status, diagnostic, True)])
+
     def test_batch_and_persistent_identity(self):
         store = PostgresLeads(self.db, demo=False)
         place = self.report.place

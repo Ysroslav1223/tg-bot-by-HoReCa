@@ -203,7 +203,7 @@ class PostgresLeads:
             """, (batch, list(pending)))
         return pending.items()
 
-    def finish(self, org: UUID, report: Report | ReviewOutcome | None) -> bool:
+    def finish(self, org: UUID, report: Report | ReviewOutcome | None, *, diagnostic=None) -> bool:
         status = report.value if isinstance(report, ReviewOutcome) else "INCOMPLETE"
         with self.db.transaction():
             updated = self.db.execute("""
@@ -212,6 +212,13 @@ class PostgresLeads:
             """, (status, org, self.reservations.get(org)))
             if not updated.rowcount:
                 return False
+            if diagnostic:
+                diagnostic_status, reason = diagnostic
+                self.db.execute("""
+                    INSERT INTO verification_results
+                        (organization_id,field_name,status,explanation,source_ids)
+                    VALUES (%s,'discovery',%s,%s,ARRAY[]::uuid[])
+                """, (org, diagnostic_status, reason))
             self.db.execute("""
                 UPDATE incoming_candidates SET processing_status=%s
                 WHERE organization_id=%s AND processing_status='QUEUED'
