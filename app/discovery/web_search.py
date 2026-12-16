@@ -101,3 +101,46 @@ def deepseek_search(model, budget, task, data, *, query, key):
                 docs.setdefault(url, {"text": text.strip()[:1200]})
                 break
     return docs
+
+
+def routerai_search(model, budget, task, data, *, query, key, model_id):
+    """Use only the source excerpts returned in RouterAI citation metadata."""
+    from langchain_core.runnables import RunnableLambda
+
+    def search(messages):
+        response = httpx.post(
+            "https://routerai.ru/api/v1/chat/completions",
+            headers={"Authorization": f"Bearer {key}"},
+            json={
+                "model": model_id,
+                "messages": [{"role": role, "content": text} for role, text in messages],
+                "plugins": [{"id": "web", "engine": "exa", "max_results": 3}],
+                "reasoning": {"enabled": False},
+                "max_tokens": 400,
+            },
+            timeout=60,
+        )
+        response.raise_for_status()
+        return response.json()
+
+    try:
+        payload = budget.invoke(RunnableLambda(search), [
+            ("system", task + " Используй веб-поиск и укажи источники."),
+            ("user", query),
+        ], web=True)
+        annotations = payload["choices"][0]["message"].get("annotations") or []
+    except httpx.HTTPStatusError as error:
+        raise ValueError(f"RouterAI Search HTTP {error.response.status_code}") from None
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, AttributeError) as error:
+        raise ValueError("Некорректный ответ RouterAI Search") from None
+    docs = {}
+    for annotation in annotations:
+        if not isinstance(annotation, dict) or annotation.get("type") != "url_citation":
+            continue
+        citation = annotation.get("url_citation")
+        if not isinstance(citation, dict):
+            continue
+        url, content = citation.get("url"), citation.get("content")
+        if isinstance(url, str) and public_url(url) and isinstance(content, str) and content.strip():
+            docs.setdefault(url, {"text": content.strip()[:1200]})
+    return docs
