@@ -66,7 +66,8 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(report.place.phone, "222")
         self.assertEqual(report.place.versions, ())
         facts.unresolved_conflict = True
-        self.assertIsNone(investigate(place))
+        from app.discovery.domain import ReviewOutcome
+        self.assertIs(investigate(place), ReviewOutcome.CONFLICT)
 
 
     @patch("app.discovery.collect.collect")

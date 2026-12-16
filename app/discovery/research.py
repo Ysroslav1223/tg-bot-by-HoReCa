@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from urllib.parse import urlsplit
 
-from .domain import Category, Finding, Place, Report
+from .domain import Category, Finding, Place, Report, ReviewOutcome
 from .service import ResearchError
 
 
@@ -106,11 +106,13 @@ def build_graph(model):
     graph.add_edge("extract", END)
     workflow = graph.compile()
 
-    def investigate(place: Place) -> Report | None:
+    def investigate(place: Place) -> Report | ReviewOutcome | None:
         try:
             state = workflow.invoke({"place": asdict(place)})
         except (OpenAIError, ValueError, OutputParserException) as exc:
             raise ResearchError(f"{place.id}: ошибка анализа {type(exc).__name__}") from exc
+        if state.get("finding") and state["finding"].unresolved_conflict:
+            return ReviewOutcome.CONFLICT
         if not state["sources"]:
             return None
         finding = Finding(**state["finding"].model_dump(include=set(Finding.__annotations__)))

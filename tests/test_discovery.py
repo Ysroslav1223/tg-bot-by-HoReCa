@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import psycopg
 
-from app.discovery.domain import Finding, Place, Report
+from app.discovery.domain import Finding, Place, Report, ReviewOutcome
 from app.discovery.service import Discovery, ResearchError
 from app.discovery.storage import PostgresLeads, serialize
 
@@ -53,6 +53,48 @@ class StorageTests(unittest.TestCase):
         self.db.execute("CREATE SCHEMA discovery_test")
         self.db.execute("SET LOCAL search_path TO discovery_test")
         self.report = DiscoveryTests.report
+
+    def test_candidate_status_tracks_each_attempt_separately(self):
+        store = PostgresLeads(self.db, demo=False)
+        [(org, _)] = store.prepare([[self.report.place]], 1)
+        self.assertFalse(store.finish(org, None))
+        [(retry, _)] = store.prepare([[self.report.place]], 1)
+        self.assertEqual(retry, org)
+        self.assertTrue(store.finish(retry, self.report))
+        self.assertCountEqual(self.db.execute(
+            "SELECT processing_status FROM incoming_candidates"
+        ).fetchall(), [("INCOMPLETE",), ("VERIFIED",)])
+
+    def test_only_new_information_reopens_conflict(self):
+        store = PostgresLeads(self.db, demo=False)
+        place = self.report.place
+        [(org, _)] = store.prepare([[place]], 1)
+        self.assertFalse(store.finish(org, ReviewOutcome.CONFLICT))
+        self.assertEqual(self.db.execute("SELECT status FROM organizations").fetchone(), ("CONFLICT",))
+        self.assertFalse(list(store.prepare([[place]], 1)))
+        [(retry, candidate)] = store.prepare([[replace(place, phone="123")]], 1)
+        self.assertEqual(retry, org)
+        self.assertEqual(len(candidate.versions), 2)
+
+    def test_review_outcomes_are_not_delivered(self):
+        store = PostgresLeads(self.db, demo=False)
+        old = replace(self.report.finding, opened=date(2024, 2, 28))
+        cases = [
+            (ReviewOutcome.CONFLICT, "CONFLICT"),
+            (replace(self.report, finding=old), "REJECTED"),
+            (replace(self.report, finding=old, sources=[]), "INCOMPLETE"),
+            (replace(self.report, finding=replace(old, opened=date(2024, 9, 1))), "INCOMPLETE"),
+            (None, "INCOMPLETE"),
+        ]
+        for i, (result, expected) in enumerate(cases):
+            with self.subTest(expected=expected):
+                place = replace(self.report.place, id=str(i), address=f"Main {i}")
+                discovery = Discovery(store, Mock(return_value=result), DiscoveryTests.today)
+                self.assertEqual(list(discovery.run([place], 1)), [])
+                self.assertEqual(self.db.execute("""
+                    SELECT o.status, c.processing_status FROM incoming_candidates c
+                    JOIN organizations o ON o.id=c.organization_id WHERE c.external_id=%s
+                """, (str(i),)).fetchall(), [(expected, expected)])
 
     def test_batch_and_persistent_identity(self):
         store = PostgresLeads(self.db, demo=False)
@@ -169,6 +211,9 @@ class StorageTests(unittest.TestCase):
         [(new_id, _)] = other.prepare([[replace(self.report.place, phone="333")]], 1)
         self.assertEqual(org, new_id)
         self.assertFalse(store.finish(org, self.report))
+        self.assertCountEqual(self.db.execute(
+            "SELECT processing_status FROM incoming_candidates"
+        ).fetchall(), [("SUPERSEDED",), ("QUEUED",)])
         self.assertTrue(other.finish(org, self.report))
 
     def test_conflicting_categories_keep_one_uuid_and_separate_source_labels(self):
