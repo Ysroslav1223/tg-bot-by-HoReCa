@@ -79,7 +79,9 @@ def build_graph(model):
     def extract(state):
         finding = extractor.invoke([
             ("system", "Сравни отчёт и версии. Укажи только подтверждённые название, адрес и телефон "
-             "организации. Если телефон спорный, верни null. Не смешивай филиалы.  category — категория заведения, "
+             "организации. Если телефон спорный, верни null. Не смешивай филиалы.  category — одна основная категория именно этой точки. Сравни категории источников, "
+             "сверь с описанием на официальном сайте. При сомнении верни null. Поисковый запрос "
+             "сам по себе категорию не подтверждает.  "
              "кофейни относятся к кафе, гостиницы к отелям. opening_sources — точные URL "
              "подтверждений фактического открытия этой точки. independent=true только если "
              "источники независимы, перепечатки одного сообщения не считаются. "
@@ -113,7 +115,7 @@ def build_graph(model):
             return None
         finding = Finding(**state["finding"].model_dump(include=set(Finding.__annotations__)))
         facts = state["finding"]
-        place = replace(place, versions=(), name=facts.confirmed_name or place.name,
+        place = replace(place, versions=(), category=facts.category, name=facts.confirmed_name or place.name,
                         address=facts.confirmed_address or place.address,
                         phone=facts.confirmed_phone or "")
         return Report(place, state["evidence"], state["sources"], finding)

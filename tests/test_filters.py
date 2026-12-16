@@ -38,19 +38,40 @@ class Filters(unittest.TestCase):
                 await db.execute("CREATE SCHEMA filter_test")
                 await db.execute("SET LOCAL search_path TO filter_test")
                 await db.execute("""CREATE TABLE organizations (
-                    id text, demo boolean, last_verified_at timestamptz, status text DEFAULT 'VERIFIED', payload jsonb)""")
+                    id text, category text, demo boolean, last_verified_at timestamptz, status text DEFAULT 'VERIFIED', payload jsonb)""")
                 await db.execute("""
-                    INSERT INTO organizations (id,demo,last_verified_at,payload)
-                    SELECT category, false, '2026-12-16 10:00+03',
+                    INSERT INTO organizations (id,category,demo,last_verified_at,payload)
+                    SELECT category, category, false, '2026-12-16 10:00+03',
                            jsonb_build_object('finding', jsonb_build_object(
                                'opened', opened, 'category', category, 'new_location', true))
                     FROM (VALUES ('Кафе', '2026-12-16'), ('Отели', '2026-06-16'),
+                                 ('Рестораны', '2026-12-10'), ('Глэмпинги', '2026-12-01'),
                                  ('Кафе', '2026-12-17'), ('Кафе', '2026-06-15'))
                          AS samples(category, opened)
                 """)
                 await preferences.selected(db, 1)
                 await preferences.save(db, 1, {Category.CAFE})
-                for user, count in [(1, 1), (2, 2)]:
+                for user, count in [(1, 1), (2, 4)]:
                     choices = await preferences.selected(db, user)
                     cards = await preferences.daily(db, choices, date(2026, 12, 16))
                     self.assertEqual(len(cards), count)
+                    self.assertEqual({card["finding"]["category"] for card in cards}, choices)
+
+
+class CategoryButtons(unittest.IsolatedAsyncioTestCase):
+    async def test_cafe_button_overrides_saved_choices_for_one_view(self):
+        from unittest.mock import AsyncMock, Mock, patch
+        from aiogram.types import Message
+        from app.bot import keyboards
+        from app.bot.callbacks import MenuCb
+        from app.bot.handlers.menu import menu
+
+        button = next(b for row in keyboards.browse().inline_keyboard for b in row if b.text == "Кафе")
+        call = Mock(message=Mock(spec=Message), answer=AsyncMock())
+        call.message.answer = AsyncMock()
+        with patch.dict(os.environ, {"DATABASE_URL": "test"}), \
+                patch("app.bot.handlers.menu.AsyncConnection.connect", return_value=AsyncMock()), \
+                patch("app.bot.preferences.selected", return_value=set(Category)), \
+                patch("app.bot.preferences.daily", return_value=[]) as daily:
+            await menu(call, MenuCb.unpack(button.callback_data))
+        self.assertEqual(daily.await_args.args[1], {Category.CAFE})

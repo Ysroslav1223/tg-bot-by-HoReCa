@@ -147,3 +147,17 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(org, new_id)
         self.assertFalse(store.finish(org, self.report))
         self.assertTrue(other.finish(org, self.report))
+
+    def test_conflicting_categories_keep_one_uuid_and_separate_source_labels(self):
+        from app.discovery.domain import Category
+
+        store = PostgresLeads(self.db, demo=False)
+        cafe = replace(self.report.place, category=Category.CAFE)
+        restaurant = replace(cafe, id="post", source_type="TELEGRAM", category=Category.RESTAURANT)
+        [(org, _)] = store.prepare([[cafe, restaurant]], 1)
+        result = replace(self.report, place=cafe, finding=replace(self.report.finding, category=Category.CAFE))
+        self.assertTrue(store.finish(org, result))
+        self.assertEqual(self.db.execute("SELECT id, category FROM organizations").fetchall(),
+                         [(org, "Кафе")])
+        labels = self.db.execute("SELECT category FROM organization_sources WHERE category IS NOT NULL")
+        self.assertEqual(set(labels.fetchall()), {("Кафе",), ("Рестораны",)})

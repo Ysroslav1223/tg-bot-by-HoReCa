@@ -1,11 +1,11 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from langchain.tools import tool
 from langchain_core.messages import AIMessage
 
-from app.discovery.collect import collect
-from app.discovery.domain import Place
+from app.discovery.collect import collect, collect_categories
+from app.discovery.domain import Category, Place
 from app.discovery.matching import group_places
 
 
@@ -67,3 +67,18 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(report.place.versions, ())
         facts.unresolved_conflict = True
         self.assertIsNone(investigate(place))
+
+
+    @patch("app.discovery.collect.collect")
+    def test_all_categories_share_one_batch(self, collect_one):
+        tools = ["maps", "telegram", "web"]
+        collect_one.side_effect = [
+            {"venues": [Place("1", "Север", "Ленина 10", category=category)], "failures": []}
+            for category in Category
+        ]
+        batch = collect_categories(Mock(), tools, "Москва", "2026-06-16", "2026-12-16")
+        for call, category in zip(collect_one.call_args_list, Category, strict=True):
+            self.assertEqual(call.args[1], tools)
+            self.assertIn(category.value, call.args[2])
+        self.assertEqual(len(batch["venues"]), 4)
+        self.assertEqual(len(group_places(batch["venues"])), 1)

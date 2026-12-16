@@ -9,7 +9,7 @@ import psycopg
 from dotenv import load_dotenv
 
 from .discovery.demo import demo_places, demo_report
-from .discovery.domain import cutoff
+from .discovery.domain import Category, cutoff
 from .discovery.maps import candidates
 from .discovery.service import Discovery, ResearchError
 from .discovery.storage import PostgresLeads, serialize
@@ -29,16 +29,15 @@ def run(args, db):
         model = init_chat_model(os.getenv("AGENT_MODEL") or "gpt-4.1-mini",
                                 model_provider="openai", timeout=60, max_retries=1)
         if args.city:
-            from .discovery.collect import collect, discovery_tools
+            from .discovery.collect import collect_categories, discovery_tools
 
             tools = discovery_tools(model, args.city_id, args.city, args.pages, cutoff(today))
-            task = (f"Вызови инструмент для поиска открывшихся заведений. Город {args.city}, "
-                    f"категория {args.query}, даты с {cutoff(today)} по {today}.")
-            batch = collect(model, tools, task)
+            batch = collect_categories(model, tools, args.city, cutoff(today), today, args.query)
             places, failures = batch["venues"], batch["failures"]
         else:
-            places = candidates(args.city_id, args.query, args.pages, cutoff(today),
-                                os.environ["DGIS_API_KEY"])
+            queries = [args.query] if args.query else [category.value for category in Category]
+            places = (place for query in queries for place in candidates(
+                args.city_id, query, args.pages, cutoff(today), os.environ["DGIS_API_KEY"]))
         research = build_graph(model)
 
     discovery = Discovery(PostgresLeads(db, demo=args.demo), research, today)
@@ -61,8 +60,8 @@ def main():
     mode.add_argument("--demo", action="store_true")
     mode.add_argument("--city-id", help="ID города в 2ГИС")
     parser.add_argument("--city", help="Название города для поиска по трём источникам")
-    parser.add_argument("--query", default="кафе")
-    parser.add_argument("--limit", type=int, default=3)
+    parser.add_argument("--query", help="Ограничить поиск одним запросом. По умолчанию все категории")
+    parser.add_argument("--limit", type=int, default=4)
     parser.add_argument("--pages", type=int, default=3)
     args = parser.parse_args()
     if min(args.limit, args.pages) < 1:

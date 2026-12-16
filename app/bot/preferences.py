@@ -32,7 +32,8 @@ async def daily(db: AsyncConnection, choices: set[Category], today: date):
     rows = await db.execute("""
         SELECT payload FROM organizations
         WHERE NOT demo AND status='VERIFIED' AND (last_verified_at AT TIME ZONE 'Europe/Moscow')::date = %s
-          AND payload #>> '{finding,category}' = ANY(%s)
+          AND category = ANY(%s)
+          AND category = payload #>> '{finding,category}'
           AND (payload #>> '{finding,opened}')::date BETWEEN %s AND %s
           AND payload #>> '{finding,new_location}' = 'true'
         ORDER BY last_verified_at DESC, id

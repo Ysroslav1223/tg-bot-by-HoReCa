@@ -74,9 +74,9 @@ def initialize(db):
 
 def same_information(left: Place, right: Place) -> bool:
     return (left.source_type, left.name, left.address, left.city, left.phone,
-            left.excerpt, left.published_at) == (
+            left.excerpt, left.published_at, left.category) == (
             right.source_type, right.name, right.address, right.city, right.phone,
-            right.excerpt, right.published_at)
+            right.excerpt, right.published_at, right.category)
 
 
 class PostgresLeads:
@@ -98,12 +98,12 @@ class PostgresLeads:
             return
         inserted = self.db.execute("""
             INSERT INTO organization_sources (organization_id,source_type,source_name,source_url,
-                external_id,name,address,phone,city,raw_data,published_at,raw_text)
-            SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+                external_id,name,address,phone,city,raw_data,published_at,raw_text,category)
+            SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
             WHERE NOT EXISTS (SELECT 1 FROM organization_sources WHERE organization_id=%s AND raw_data=%s)
         """, (org, place.source_type, place.source_name or place.source_type, place.source_url or None,
               place.id or None, place.name, place.address, place.phone, place.city, raw,
-              place.published_at or None, place.excerpt, org, raw))
+              place.published_at or None, place.excerpt, place.category, org, raw))
         return inserted.rowcount == 1
 
     def prepare(self, groups: list[list[Place]], limit: int):

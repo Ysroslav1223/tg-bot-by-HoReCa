@@ -24,6 +24,7 @@ class Place:
     city_id: str = ""
     published_at: str = ""
     excerpt: str = ""
+    category: Category | None = None
     versions: tuple[dict, ...] = ()
 
 

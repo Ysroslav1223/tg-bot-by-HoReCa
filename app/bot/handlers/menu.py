@@ -16,7 +16,7 @@ router = Router(name="menu")
 def format_card(report: dict) -> str:
     place = report["place"]
     info = report["finding"]
-    lines = [place["name"], place["address"], f"Открытие {info['opened']}",
+    lines = [place["name"], info["category"], place["address"], f"Открытие {info['opened']}",
              info.get("manager"), info.get("role"), info.get("business_contact"),
              *report["sources"][:2]]
     return "\n".join(escape(line[:500]) for line in lines if line)
@@ -33,7 +33,12 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
         await message.edit_text(texts.WELCOME, reply_markup=keyboards.main_menu())
         await call.answer()
         return
-    if action not in {"settings", "today", "all", *Category.__members__}:
+    if action == "find":
+        await message.edit_text("Что показать за сегодня?", reply_markup=keyboards.browse())
+        await call.answer()
+        return
+    category = Category.__members__.get(action[5:]) if action.startswith("show_") else None
+    if not category and action not in {"settings", "today", "all", *Category.__members__}:
         await call.answer(texts.stub(action), show_alert=True)
         return
 
@@ -45,11 +50,18 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
     try:
         async with await AsyncConnection.connect(url, connect_timeout=5) as db:
             choices = await preferences.selected(db, user_id)
-            if action == "today":
+            if category or action == "today":
+                if category:
+                    choices = {category}
                 today = datetime.now(timezone(timedelta(hours=3))).date()
                 reports = await preferences.daily(db, choices, today)
             elif action != "settings":
-                updated = set(Category) if action == "all" else choices ^ {Category[action]}
+                if action == "all":
+                    updated = set(Category)
+                elif choices == set(Category):
+                    updated = {Category[action]}
+                else:
+                    updated = choices ^ {Category[action]}
                 if not updated or updated == choices:
                     await call.answer("Оставьте хотя бы одну категорию." if not updated else "Уже выбраны все.")
                     return
@@ -60,9 +72,10 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
         return
 
     await call.answer()
-    if action == "today":
+    if category or action == "today":
         if not reports:
-            await message.answer("Сегодня новых заведений по вашим категориям пока нет.")
+            label = category.value if category else "Мои категории"
+            await message.answer(f"{label} · За сегодня пока нет новых заведений.")
         for report in reports:
             await message.answer(format_card(report))
     else:
