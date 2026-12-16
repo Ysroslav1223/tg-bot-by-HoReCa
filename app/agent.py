@@ -40,9 +40,9 @@ def run(args, db, provider=None):
             print(f"Модель: {args.max_calls-budget.calls}, Web Search: {args.max_searches-budget.searches}", file=sys.stderr)
             print(f"Получено записей: {len(places)}. Записи в БД нет.", file=sys.stderr)
             return int(bool(failures))
-        calls_per_place = 1 if provider.name == "deepseek" else 3
+        calls_per_place = 1 if provider.name == "deepseek" else 2
         fetch = provider.fetch()
-        searches_per_place = 3 if fetch else 2
+        searches_per_place = 2 if fetch else 1
         if fetch:
             calls_per_place += 1
         capacity = min(budget.calls // calls_per_place, budget.searches // searches_per_place)
@@ -58,7 +58,7 @@ def run(args, db, provider=None):
             return candidates(args.city_id, query, 1, None, os.environ["DGIS_API_KEY"])
 
         research = build_graph(model, budget, today, search, fetch,
-                               diagnostics=True, maps_lookup=maps_lookup)
+                               diagnostics=True, maps_lookup=maps_lookup, search_contacts=False)
 
     discovery = Discovery(PostgresLeads(db, demo=args.demo), research, today, diagnostics=not args.demo)
     count = 0

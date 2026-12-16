@@ -32,6 +32,7 @@ class RouterAITests(unittest.TestCase):
         body = post.call_args.kwargs["json"]
         self.assertEqual(body["model"], "deepseek/deepseek-v4.1-flash-1214")
         self.assertEqual(body["plugins"][0]["max_results"], 3)
+        self.assertEqual(body["plugins"][0]["search_prompt"], "task")
         self.assertNotIn("private", str(body))
         self.assertEqual((budget.calls, budget.searches), (0, 0))
         with self.assertRaises(LimitReached):

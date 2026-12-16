@@ -24,7 +24,8 @@ TEAM = "Север, директор Пётр Тестов, для сотруд�
 
 
 def finding(**updates):
-    values = dict(opening_month=None, category="Кафе", independent=True, unresolved_conflict=False,
+    values = dict(opening_month=None, confirmed_city=None, opening_quote=None,
+            operating_quote=None, reason=None, category="Кафе", independent=True, unresolved_conflict=False,
                   opened="2026-12-01", opening_sources=[FIRST, SECOND], new_location=True,
                   manager="Пётр Тестов", role="директор", business_contact="info@example.org",
                   contact_source=CONTACT, official_opening_source=None, operating_source=None, confirmed_name="Север", confirmed_address="Мира 1",
