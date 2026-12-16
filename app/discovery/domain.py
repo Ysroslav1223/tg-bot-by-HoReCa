@@ -4,6 +4,11 @@ from datetime import date
 from enum import Enum
 
 
+class ReviewOutcome(Enum):
+    CONFLICT = "CONFLICT"
+    REJECTED = "REJECTED"
+
+
 class Category(str, Enum):
     RESTAURANT = "Рестораны"
     CAFE = "Кафе"

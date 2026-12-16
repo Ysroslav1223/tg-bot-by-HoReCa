@@ -67,7 +67,32 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(report.place.phone, "222")
         self.assertEqual(report.place.versions, ())
         facts.unresolved_conflict = True
-        self.assertIsNone(investigate(place))
+        from app.discovery.domain import ReviewOutcome
+        self.assertIs(investigate(place), ReviewOutcome.CONFLICT)
+
+    def test_old_opening_requires_evidence_before_rejection(self):
+        from datetime import date
+        from app.discovery.domain import ReviewOutcome
+        from app.discovery.research import ReconciledFinding, build_graph
+        from app.discovery.service import IncompleteResearch
+
+        urls = ["https://first.example/news", "https://second.example/news"]
+        model = Mock()
+        facts = ReconciledFinding(
+            category="Кафе", independent=True, unresolved_conflict=False,
+            opened=date(2025, 1, 1), opening_sources=urls, new_location=True,
+            manager=None, role=None, business_contact=None, confirmed_name="Север",
+            confirmed_address="Ленина 10", confirmed_phone=None, contact_source=None,
+            official_opening_source=None, operating_source=None)
+        model.with_structured_output.return_value.invoke.return_value = facts
+        docs = {urls[0]: {"text": "Север Ленина 10 открыт 2025-01-01"},
+                urls[1]: {"text": "Север Ленина 10 начал работу 2025-01-01"}}
+        investigate = build_graph(model, today=date(2026, 12, 16),
+                                  search=Mock(return_value=docs), diagnostics=True)
+        place = Place("1", "Север", "Ленина 10")
+        self.assertIs(investigate(place), ReviewOutcome.REJECTED)
+        docs[urls[1]]["text"] = "Север Ленина 10"
+        self.assertIsInstance(investigate(place), IncompleteResearch)
 
 
     @patch("app.discovery.collect.collect")

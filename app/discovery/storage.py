@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 import psycopg
 from psycopg.types.json import Jsonb
 
-from .domain import Place, Report
+from .domain import Place, Report, ReviewOutcome
 from .matching import branch_conflict, identity, matches, representative
 
 
@@ -169,7 +169,7 @@ class PostgresLeads:
             # A new claim invalidates an in-flight decision based on an older snapshot.
             self.db.execute("""
                 UPDATE organizations SET status='NEW', updated_at=now()
-                WHERE id=ANY(%s) AND status IN ('VERIFIED','RESEARCHING')
+                WHERE id=ANY(%s) AND status IN ('VERIFIED','RESEARCHING','CONFLICT','REJECTED')
             """, (list(changed),))
 
             # Process unseen candidates before retries so failures cannot exhaust every run.
@@ -192,28 +192,38 @@ class PostgresLeads:
                 WHERE id=ANY(%s) RETURNING id, updated_at
             """, (list(pending),))
             self.reservations.update(reservations.fetchall())
+            # An updated claim or an expired reservation invalidates the prior queue entry.
+            self.db.execute("""
+                UPDATE incoming_candidates SET processing_status='SUPERSEDED'
+                WHERE processing_status='QUEUED' AND organization_id=ANY(%s)
+            """, (list(changed.union(pending)),))
             self.db.execute("""
                 UPDATE incoming_candidates SET processing_status='QUEUED'
                 WHERE batch_id=%s AND organization_id=ANY(%s)
             """, (batch, list(pending)))
         return pending.items()
 
-    def finish(self, org: UUID, report: Report | None, *, diagnostic=None) -> bool:
+    def finish(self, org: UUID, report: Report | ReviewOutcome | None, *, diagnostic=None) -> bool:
+        status = report.value if isinstance(report, ReviewOutcome) else "INCOMPLETE"
         with self.db.transaction():
             updated = self.db.execute("""
-                UPDATE organizations SET status='INCOMPLETE',updated_at=now()
+                UPDATE organizations SET status=%s,updated_at=now()
                 WHERE id=%s AND status='RESEARCHING' AND updated_at=%s
-            """, (org, self.reservations.get(org)))
+            """, (status, org, self.reservations.get(org)))
             if not updated.rowcount:
                 return False
             if diagnostic:
-                status, reason = diagnostic
+                diagnostic_status, reason = diagnostic
                 self.db.execute("""
                     INSERT INTO verification_results
                         (organization_id,field_name,status,explanation,source_ids)
                     VALUES (%s,'discovery',%s,%s,ARRAY[]::uuid[])
-                """, (org, status, reason))
-            if report is None:
+                """, (org, diagnostic_status, reason))
+            self.db.execute("""
+                UPDATE incoming_candidates SET processing_status=%s
+                WHERE organization_id=%s AND processing_status='QUEUED'
+            """, ("VERIFIED" if isinstance(report, Report) else status, org))
+            if not isinstance(report, Report):
                 return False
             clean = replace(report, place=replace(report.place, versions=()))
             save_payload(self.db, org, json.loads(serialize(clean)))
