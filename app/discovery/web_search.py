@@ -1,7 +1,9 @@
-"""Per-run limits and citation extraction for OpenAI Responses via LangChain."""
+"""Per-run limits and search adapters for OpenAI and DeepSeek."""
 import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
+
+import httpx
 
 
 class LimitReached(RuntimeError):
@@ -13,13 +15,19 @@ class Budget:
     calls: int = 40
     searches: int = 12
 
+    def reserve_search(self):
+        if self.searches < 1:
+            raise LimitReached("Лимит поиска исчерпан")
+        self.searches -= 1
+
     def invoke(self, runnable, messages, *, web=False):
-        if self.calls < 1 or (web and self.searches < 1):
+        if self.calls < 1:
             raise LimitReached("Лимит запросов исчерпан")
         if sum(len(text) for _, text in messages) > 40000:
             raise ValueError("Слишком большой контекст")
+        if web:
+            self.reserve_search()
         self.calls -= 1
-        self.searches -= int(web)
         return runnable.invoke(messages)
 
 
@@ -52,7 +60,7 @@ def cited_documents(reply):
     return docs
 
 
-def web_search(model, budget, task, data):
+def web_search(model, budget, task, data, *, query):
     search = model.bind_tools([{"type": "web_search", "search_context_size": "low"}],
                               tool_choice="required", max_tool_calls=1)
     reply = budget.invoke(search, [
@@ -62,3 +70,34 @@ def web_search(model, budget, task, data):
         ("human", data),
     ], web=True)
     return cited_documents(reply)
+
+
+def deepseek_search(model, budget, task, data, *, query, key):
+    """Send only a compact search query, never the complete record or the system prompt."""
+    budget.reserve_search()
+    try:
+        response = httpx.post(
+            "https://api.deepseek.com/v1/tools/search",
+            headers={"Authorization": f"Bearer {key}"},
+            json={"query": query, "count": 6, "need_content": True},
+            timeout=30,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except httpx.HTTPError as error:
+        raise ValueError("DeepSeek Search недоступен") from error
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        raise ValueError("Некорректный ответ DeepSeek Search")
+    docs = {}
+    for item in payload["results"][:6]:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        if not isinstance(url, str) or not public_url(url) or len(url) > 500:
+            continue
+        for field in ("content", "summary", "snippet"):
+            text = item.get(field)
+            if isinstance(text, str) and text.strip():
+                docs.setdefault(url, {"text": text.strip()[:1200]})
+                break
+    return docs

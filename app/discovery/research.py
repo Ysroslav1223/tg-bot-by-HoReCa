@@ -160,7 +160,7 @@ def verify(facts, docs, today):
     return sources
 
 
-def build_graph(model, budget=None, today=None):
+def build_graph(model, budget=None, today=None, search=web_search):
     today = today or date.today()
     budget = budget or Budget()
     extractor = model.with_structured_output(ReconciledFinding, strict=True)
@@ -173,7 +173,8 @@ def build_graph(model, budget=None, today=None):
             if url and public_url(url) and v.get("excerpt"):
                 docs[url] = v["excerpt"][:1500]
         data = json.dumps(place, ensure_ascii=False)
-        results = web_search(model, budget, RESEARCH + f" Сегодня {today}.", data)
+        query = f"{place['city']} {place['name']} {place['address']} дата открытия"
+        results = search(model, budget, RESEARCH + f" Сегодня {today}.", data, query=query)
         for url, doc in results.items():
             docs[url] = docs.get(url, "") + "\n" + doc["text"]
         return {"documents": docs, "sources": []}
@@ -181,7 +182,8 @@ def build_graph(model, budget=None, today=None):
     def management(state):
         place = state["place"]
         target = {key: place[key] for key in ("name", "city", "address")}
-        results = web_search(model, budget, MANAGEMENT, json.dumps(target, ensure_ascii=False))
+        query = f"{place['city']} {place['name']} {place['address']} директор основатель деловые контакты"
+        results = search(model, budget, MANAGEMENT, json.dumps(target, ensure_ascii=False), query=query)
         docs = state["documents"].copy()
         for url, doc in results.items():
             docs[url] = docs.get(url, "") + "\n" + doc["text"]

@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 import httpx
 from langchain_core.messages import AIMessage
-from langchain_openai import ChatOpenAI
+from app.discovery.providers import Provider
 
 from app.discovery.collect import Mention, Mentions, collect, discovery_tools, extract_mentions
 from app.discovery.domain import Place
@@ -117,16 +117,37 @@ class EvidenceTests(unittest.TestCase):
 
 
 class ResponsesIntegration(unittest.TestCase):
+    @patch.dict(os.environ, {"AI_PROVIDER": "openai", "OPENAI_API_KEY": "openai-key"}, clear=True)
+    def test_openai(self):
+        self.exercise(Provider.from_env(), "https://api.openai.com/v1/responses", 9)
+
+    @patch.dict(os.environ, {"AI_PROVIDER": "deepseek", "DEEPSEEK_API_KEY": "deepseek-key",
+                            "AGENT_MODEL": "gpt-4.1-mini"}, clear=True)
+    def test_deepseek(self):
+        self.exercise(Provider.from_env(), "https://api.deepseek.com/responses", 6)
+
     @patch.dict(os.environ, DGIS_API_KEY="offline")
     @patch("app.discovery.collect.collect_posts", return_value={FIRST: {"text": POST}})
     @patch("app.discovery.collect.candidates", return_value=[Place("id", "Север", "Мира 1")])
-    def test_three_sources_and_research_through_openai_sdk(self, maps, posts):
+    def exercise(self, provider, endpoint, calls, maps, posts):
         # Exercise the actual SDK, parser and LangGraph without network or credentials.
         requests = []
         answers = iter([(SECOND, ARTICLE), (SECOND, ARTICLE), (CONTACT, TEAM)])
 
+        def search_response(url, *, headers, json, timeout):
+            self.assertEqual(url, "https://api.deepseek.com/v1/tools/search")
+            self.assertEqual(headers["Authorization"], "Bearer deepseek-key")
+            self.assertIn("Город", json["query"])
+            self.assertTrue(json["need_content"])
+            link, line = next(answers)
+            return httpx.Response(200, request=httpx.Request("POST", url),
+                                  json={"results": [{"url": link, "content": line}]})
+
         def respond(request):
+            self.assertEqual(str(request.url), endpoint)
+            self.assertEqual(request.headers["Authorization"], f"Bearer {provider.name}-key")
             body = json.loads(request.content)
+            self.assertEqual(body["model"], "deepseek-flash" if calls == 6 else "gpt-4.1-mini")
             requests.append(body)
             tools = body.get("tools", [])
             if tools and tools[0]["type"] == "function":
@@ -149,28 +170,28 @@ class ResponsesIntegration(unittest.TestCase):
                 output = dict(type="message", role="assistant", id="msg_1", status="completed",
                               content=[dict(type="output_text", text=text, annotations=refs)])
             return httpx.Response(200, json=dict(id="resp_1", object="response", created_at=1,
-                                  status="completed", model="gpt-4.1-mini", output=[output]))
+                                  status="completed", model=provider.model, output=[output]))
 
-        with httpx.Client(transport=httpx.MockTransport(respond)) as http:
-            model = ChatOpenAI(model="gpt-4.1-mini", api_key="offline", http_client=http,
-                               use_responses_api=True, output_version="responses/v1",
-                               max_retries=0, store=False, max_tokens=3000)
-            budget = Budget(9, 3)
-            tools = discovery_tools(model, "city", "Город", 1, TODAY, budget)
+        with (httpx.Client(transport=httpx.MockTransport(respond)) as http,
+              patch("app.discovery.web_search.httpx.post", side_effect=search_response) as post):
+            model = provider.chat(http_client=http)
+            budget = Budget(calls, 3)
+            tools = discovery_tools(model, "city", "Город", 1, TODAY, budget, provider.search())
             result = collect(model, tools, "кафе", budget)
             self.assertEqual(result["failures"], [])
             self.assertEqual({p.source_type for p in result["venues"]}, {"DGIS", "TELEGRAM", "WEB"})
             maps.assert_called_once()
             posts.assert_called_once()
-            place = Place("id", "Север", "Мира 1", versions=(
+            place = Place("id", "Север", "Мира 1", city="Город", versions=(
                 {"source_type": "TELEGRAM", "source_url": FIRST, "excerpt": POST},))
-            report = build_graph(model, budget, TODAY)(place)
+            report = build_graph(model, budget, TODAY, provider.search())(place)
             self.assertCountEqual(report.sources, [FIRST, SECOND, CONTACT])
             self.assertEqual(json.loads(report.evidence)["contact"], CONTACT)
             self.assertEqual(report.finding.business_contact, "info@example.org")
             self.assertEqual((budget.calls, budget.searches), (0, 0))
-            self.assertEqual(len(requests), 9)
+            self.assertEqual(len(requests), calls)
+            self.assertEqual(post.call_count, 9 - calls)
             for request in requests:
-                self.assertFalse(request["store"])
+                self.assertFalse(request.get("store"))
                 if request.get("tools") and request["tools"][0]["type"] == "web_search":
                     self.assertEqual(request["max_tool_calls"], 1)

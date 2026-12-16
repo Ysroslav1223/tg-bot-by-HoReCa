@@ -15,7 +15,7 @@ from .discovery.service import Discovery, ResearchError
 from .discovery.storage import PostgresLeads, serialize
 
 
-def run(args, db):
+def run(args, db, provider=None):
     today = date.today()
     failures = []
     limit = args.limit
@@ -23,15 +23,13 @@ def run(args, db):
         places = demo_places()
         research = demo_report
     else:
-        from langchain_openai import ChatOpenAI
         from .discovery.collect import collect_categories, discovery_tools
         from .discovery.research import build_graph
 
-        model = ChatOpenAI(model=os.getenv("AGENT_MODEL") or "gpt-4.1-mini",
-                           use_responses_api=True, output_version="responses/v1",
-                           max_tokens=3000, timeout=60, max_retries=0, store=False)
+        model = provider.chat()
+        search = provider.search()
         budget = Budget(args.max_calls, args.max_searches)
-        tools = discovery_tools(model, args.city_id, args.city, args.pages, cutoff(today), budget)
+        tools = discovery_tools(model, args.city_id, args.city, args.pages, cutoff(today), budget, search)
         batch = collect_categories(model, tools, args.city, cutoff(today), today, args.query, budget)
         places, failures = batch["venues"], batch["failures"]
         for failure in failures:
@@ -40,13 +38,14 @@ def run(args, db):
             print(f"Модель: {args.max_calls-budget.calls}, Web Search: {args.max_searches-budget.searches}", file=sys.stderr)
             print(f"Получено записей: {len(places)}. Записи в БД нет.", file=sys.stderr)
             return int(bool(failures))
-        capacity = min(budget.calls // 3, budget.searches // 2)
+        calls_per_place = 1 if provider.name == "deepseek" else 3
+        capacity = min(budget.calls // calls_per_place, budget.searches // 2)
         if capacity < args.limit:
             print(f"Бюджет позволяет исследовать до {capacity} точек.", file=sys.stderr)
         if capacity == 0:
             return 1
         limit = min(args.limit, capacity)
-        research = build_graph(model, budget, today)
+        research = build_graph(model, budget, today, search)
 
     discovery = Discovery(PostgresLeads(db, demo=args.demo), research, today)
     count = 0
@@ -81,20 +80,25 @@ def main():
         parser.error("Лимиты должны быть положительными")
     if args.demo and args.collect_only:
         parser.error("--collect-only требует реальные инструменты")
+    provider = None
     if not args.demo:
+        from .discovery.providers import Provider
         if not args.city or not args.city.strip():
             parser.error("Укажи --city вместе с --city-id для поиска по трём источникам")
-        for name in ("DGIS_API_KEY", "OPENAI_API_KEY"):
-            if not os.getenv(name, "").strip():
-                parser.error(f"Укажи {name} в .env")
+        if not os.getenv("DGIS_API_KEY", "").strip():
+            parser.error("Укажи DGIS_API_KEY в .env")
+        try:
+            provider = Provider.from_env()
+        except ValueError as exc:
+            parser.error(str(exc))
     database_url = os.getenv("DATABASE_URL")
     if not database_url and not args.collect_only:
         parser.error("Укажи DATABASE_URL в .env")
     try:
         if args.collect_only:
-            return run(args, None)
+            return run(args, None, provider)
         with psycopg.connect(database_url, autocommit=True, connect_timeout=5) as db:
-            return run(args, db)
+            return run(args, db, provider)
     except psycopg.Error as exc:
         parser.error(f"Ошибка PostgreSQL ({type(exc).__name__}). Проверь DATABASE_URL и доступ к базе.")
     except httpx.HTTPError as exc:
