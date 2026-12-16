@@ -137,7 +137,9 @@ class Integration(unittest.TestCase):
             }))
             start = bot.session.await_args.args[1]
             self.assertIsInstance(start, SendMessage)
-            self.assertEqual(len(start.reply_markup.inline_keyboard), 4)
+            self.assertEqual(len(start.reply_markup.inline_keyboard), 5)
+            self.assertEqual(start.reply_markup.inline_keyboard[-1][0].callback_data,
+                             MenuCb(action="candidates_0").pack())
 
             async def click(action):
                 callback = {"id": "q", "from": user, "chat_instance": "chat",

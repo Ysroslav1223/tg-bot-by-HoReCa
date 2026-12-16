@@ -50,8 +50,14 @@ class Report:
     evidence: str
     sources: list[str]
     finding: Finding
+    probable: bool = False
 
     def qualifies(self, today: date) -> bool:
+        if self.probable:
+            if not (self.finding.category and self.place.name and self.place.address):
+                return False
+            if not self.finding.opened and not month_in_window(self.finding.opening_month, today):
+                return False
         if not self.sources or not self.finding.new_location:
             return False
         if self.finding.opened:
@@ -73,3 +79,14 @@ def first_full_month(today: date) -> str:
         month = start.month % 12 + 1
         start = date(year, month, 1)
     return start.strftime("%Y-%m")
+
+
+def month_in_window(month: str | None, today: date) -> bool:
+    if not month:
+        return False
+    try:
+        first = date.fromisoformat(month + "-01")
+    except ValueError:
+        return False
+    last = first.replace(day=calendar.monthrange(first.year, first.month)[1])
+    return first.isoformat()[:7] == month and cutoff(today) <= first and last <= today

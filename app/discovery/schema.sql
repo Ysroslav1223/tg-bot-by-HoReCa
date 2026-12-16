@@ -5,7 +5,7 @@ CREATE TABLE organizations (
     latitude numeric, longitude numeric, phone text, email text, website text,
     telegram text, opening_date date, inn text, legal_name text,
     status text NOT NULL DEFAULT 'NEW' CHECK (status IN
-        ('NEW','RESEARCHING','INCOMPLETE','CONFLICT','VERIFIED','REJECTED')),
+        ('NEW','RESEARCHING','INCOMPLETE','CONFLICT','VERIFIED','PROBABLE','REJECTED')),
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     last_verified_at timestamptz,

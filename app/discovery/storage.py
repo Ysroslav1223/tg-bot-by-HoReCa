@@ -16,15 +16,17 @@ def serialize(report: Report) -> str:
 
 def save_payload(db, organization_id, payload, timestamp=None):
     info = payload["finding"]
+    probable = payload.get("probable", False)
     place = payload["place"]
     db.execute("""
         UPDATE organizations SET name=%s,address=%s,phone=%s,city=%s WHERE id=%s
     """, (place["name"], place["address"], place.get("phone"), place.get("city"), organization_id))
     db.execute("""
         UPDATE organizations SET payload=%s, category=%s, opening_date=%s,
-            status='VERIFIED', last_verified_at=coalesce(%s, now()), updated_at=coalesce(%s, now())
+            status=%s, last_verified_at=coalesce(%s, now()), updated_at=coalesce(%s, now())
         WHERE id=%s
-    """, (Jsonb(payload), info.get("category"), info["opened"], timestamp, timestamp, organization_id))
+    """, (Jsonb(payload), info.get("category"), info["opened"],
+          "PROBABLE" if probable else "VERIFIED", timestamp, timestamp, organization_id))
     source_ids = []
     for url in dict.fromkeys(payload.get("sources", [])):
         row = db.execute("""
@@ -36,9 +38,10 @@ def save_payload(db, organization_id, payload, timestamp=None):
     db.execute("""
         INSERT INTO verification_results
             (organization_id, field_name, selected_value, status, explanation, source_ids, verified_at)
-        VALUES (%s,%s,%s,'CONFIRMED',%s,%s,coalesce(%s,now()))
+        VALUES (%s,%s,%s,%s,%s,%s,coalesce(%s,now()))
     """, (organization_id, "opening_date" if info["opened"] else "opening_month",
-          Jsonb(info["opened"] or info.get("opening_month")), payload.get("evidence", ""), source_ids, timestamp))
+          Jsonb(info["opened"] or info.get("opening_month")), "PROBABLE" if probable else "CONFIRMED",
+          payload.get("evidence", ""), source_ids, timestamp))
     if info.get("manager") and info.get("role"):
         # The report does not yet attribute a contact to an individual URL.
         db.execute("""
@@ -52,6 +55,16 @@ def initialize(db):
     with db.transaction():
         db.execute("SELECT pg_advisory_xact_lock(4802101)")
         if db.execute("SELECT to_regclass('organizations')").fetchone()[0]:
+            check = db.execute("""
+                SELECT pg_get_constraintdef(oid) FROM pg_constraint
+                WHERE conrelid='organizations'::regclass AND conname='organizations_status_check'
+            """).fetchone()
+            if check and "'PROBABLE'" not in check[0]:
+                db.execute("""
+                    ALTER TABLE organizations DROP CONSTRAINT organizations_status_check,
+                    ADD CONSTRAINT organizations_status_check CHECK (status IN
+                    ('NEW','RESEARCHING','INCOMPLETE','CONFLICT','VERIFIED','PROBABLE','REJECTED'))
+                """)
             return
         db.execute(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
         if not db.execute("SELECT to_regclass('horeca_leads')").fetchone()[0]:
@@ -170,7 +183,7 @@ class PostgresLeads:
             # A new claim invalidates an in-flight decision based on an older snapshot.
             self.db.execute("""
                 UPDATE organizations SET status='NEW', updated_at=now()
-                WHERE id=ANY(%s) AND status IN ('VERIFIED','RESEARCHING','CONFLICT','REJECTED')
+                WHERE id=ANY(%s) AND status IN ('VERIFIED','PROBABLE','RESEARCHING','CONFLICT','REJECTED')
             """, (list(changed),))
 
             # Process unseen candidates before retries so failures cannot exhaust every run.
@@ -223,7 +236,7 @@ class PostgresLeads:
             self.db.execute("""
                 UPDATE incoming_candidates SET processing_status=%s
                 WHERE organization_id=%s AND processing_status='QUEUED'
-            """, ("VERIFIED" if isinstance(report, Report) else status, org))
+            """, (("PROBABLE" if report.probable else "VERIFIED") if isinstance(report, Report) else status, org))
             if not isinstance(report, Report):
                 return False
             clean = replace(report, place=replace(report.place, versions=()))

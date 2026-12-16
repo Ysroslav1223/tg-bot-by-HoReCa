@@ -26,7 +26,10 @@ def format_card(report: dict) -> str:
     def clean(text):
         return escape(str(text)[:300])
 
-    lines = [f"<b>{clean(place['name'])}</b> · {clean(info['category'])}",
+    label = "🟡 Частично подтверждено" if report.get("probable") else "🟢 Подтверждено"
+    if not info.get("opened"):
+        opening += " (точный день неизвестен)"
+    lines = [label, f"<b>{clean(place['name'])}</b> · {clean(info['category'])}",
              f"Открытие · {opening}"]
     for label, value in [("Адрес", place.get("address")), ("Телефон", place.get("phone")),
                          ("Руководитель", info.get("manager")), ("Должность", info.get("role")),

@@ -1,4 +1,5 @@
 import logging
+from html import escape
 import os
 
 from aiogram import Router
@@ -13,6 +14,18 @@ from app.discovery.domain import Category
 
 router = Router(name="menu")
 log = logging.getLogger(__name__)
+
+
+def candidate_view(rows, offset, category=None):
+    labels = {"NEW": "ожидает проверки", "INCOMPLETE": "мало данных",
+              "RESEARCHING": "на проверке", "CONFLICT": "есть противоречия"}
+    title = category.value if category else "Кандидаты"
+    lines = [f"🔍 {title} · {rows[0][3] if rows else 0}",
+             "⚠️ Открытие пока не подтверждено."]
+    for i, (name, address, status, _) in enumerate(rows[:5], offset + 1):
+        lines.append(f"{i}. {escape(name[:100])} · {labels[status]}\n"
+                     f"{escape((address or 'Адрес неизвестен')[:150])}")
+    return "\n\n".join(lines), keyboards.candidate_page(offset, len(rows) > 5, category)
 
 
 async def display(message, text, markup):
@@ -35,7 +48,7 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
     if action == "home":
         return await display(message, texts.WELCOME, keyboards.main_menu())
     if action == "find":
-        return await display(message, "Что показать за сегодня?", keyboards.browse())
+        return await display(message, "Выберите категорию заведения.", keyboards.browse())
     category = Category.__members__.get(action.removeprefix("show_")) if action.startswith("show_") else None
     user_id = call.from_user.id
     url = os.getenv("DATABASE_URL")
@@ -43,10 +56,18 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
         return await message.answer(texts.DB_ERROR)
     try:
         async with await AsyncConnection.connect(url, connect_timeout=5) as db:
+            if action.startswith("candidates_"):
+                key, _, page = action.removeprefix("candidates_").rpartition("_")
+                target = Category.__members__.get(key)
+                if (key and not target) or not (page.isascii() and page.isdigit() and len(page) <= 8):
+                    return await message.answer("Откройте /menu")
+                rows = await preferences.candidates(db, int(page), target)
+                return await display(message, *candidate_view(rows, int(page), target))
             choices = await preferences.selected(db, user_id)
             if category or action == "today":
                 reports = await preferences.daily(db, {category} if category else choices,
                                                   preferences.local_now().date(), user_id)
+                pending = await preferences.candidates(db, 0, category) if category else []
             elif action in ("archive", "stats"):
                 text = await delivery.history(db, user_id, action == "stats")
                 markup = keyboards.main_menu()
@@ -70,7 +91,11 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
                 markup = keyboards.categories(choices)
             await db.commit()
             if category or action == "today":
-                if not await delivery.deliver(db, user_id, reports, message.answer):
+                sent = await delivery.deliver(db, user_id, reports, message.answer)
+                if pending:
+                    text, markup = candidate_view(pending, 0, category)
+                    await message.answer(text, reply_markup=markup)
+                elif not sent:
                     await message.answer("За сегодня новых заведений по этому фильтру пока нет.",
                                          reply_markup=keyboards.main_menu())
                 return
