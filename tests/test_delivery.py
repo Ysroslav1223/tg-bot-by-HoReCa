@@ -10,7 +10,7 @@ from uuid import uuid4
 import psycopg
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 from aiogram.methods import SendMessage
-from aiogram.types import Message
+from aiogram.types import Message, Update
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
@@ -18,6 +18,7 @@ from app import scheduler
 from app.bot import delivery, preferences
 from app.bot.callbacks import MenuCb
 from app.bot.handlers.menu import menu
+from app.bot.factory import create_bot, create_dispatcher
 from app.discovery.domain import Category
 
 
@@ -59,6 +60,7 @@ class Integration(unittest.TestCase):
             try:
                 with patch.dict(os.environ, DATABASE_URL=dsn, RUN_AGENT="1"):
                     await self.check_delivery(dsn)
+                    await self.check_dispatcher()
             finally:
                 await admin.execute(f"DROP SCHEMA {schema} CASCADE")
 
@@ -121,3 +123,34 @@ class Integration(unittest.TestCase):
             with self.assertRaises(TelegramForbiddenError):
                 await delivery.deliver(db, 7, reports, AsyncMock(side_effect=blocked), automatic=True)
             self.assertIsNone(await preferences.subscription(db, 7))
+
+    async def check_dispatcher(self):
+        # Exercise Aiogram routing, filters and bound Message methods without Telegram I/O.
+        dispatcher = create_dispatcher()
+        user = {"id": 80, "is_bot": False, "first_name": "Test"}
+        message = {"message_id": 1, "date": 1700000000, "from": user,
+                   "chat": {"id": 80, "type": "private"}}
+        async with create_bot("123456:test") as bot:
+            bot.session = AsyncMock()
+            await dispatcher.feed_update(bot, Update.model_validate({
+                "update_id": 1, "message": {**message, "text": "/start"}
+            }))
+            start = bot.session.await_args.args[1]
+            self.assertIsInstance(start, SendMessage)
+            self.assertEqual(len(start.reply_markup.inline_keyboard), 4)
+
+            async def click(action):
+                callback = {"id": "q", "from": user, "chat_instance": "chat",
+                            "message": message, "data": MenuCb(action=action).pack()}
+                await dispatcher.feed_update(bot, Update.model_validate({
+                    "update_id": 2, "callback_query": callback
+                }))
+                return bot.session.await_args.args[1]
+
+            await click("find")
+            card = await click("show_CAFE")
+            self.assertIn("&lt;Лето&gt;", card.text)
+            self.assertIn("https://example.org", card.text)
+            self.assertIn("пока нет", (await click("today")).text)
+            self.assertIn("Лето", (await click("archive")).text)
+            self.assertIn("заведений · 1", (await click("stats")).text)
