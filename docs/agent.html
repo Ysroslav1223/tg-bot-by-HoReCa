@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Как работает агент HoReCa</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#152c32;--muted:#486068;--green:#00694f;--line:#d5e0dc}
+body{margin:0;background:#f6f9f7;color:var(--ink);font:17px/1.55 system-ui,sans-serif}
+main,header{width:min(1100px,91%);margin:auto}
+header,nav,.row{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid var(--line);padding:22px 0}
+.logo{display:flex;align-items:center;gap:10px;font-size:21px;letter-spacing:-.7px}
+.mark{width:30px;height:30px;border:7px solid var(--green);border-radius:50% 50% 50% 5px;transform:rotate(-45deg)}
+a{color:inherit;text-underline-offset:5px}
+nav a{text-decoration:none;font-size:15px;font-weight:600}
+a:hover{color:var(--green);text-decoration:underline}
+section{padding:42px 0;border-bottom:1px solid var(--line)}
+h1,h2,h3,p{margin:0 0 14px}
+h1,h2,h3{line-height:1.13;letter-spacing:-.04em}
+h1{font-size:clamp(36px,5.4vw,65px);max-width:900px}
+h2{font-size:clamp(27px,4vw,38px)}
+h3{font-size:22px}
+p{color:var(--muted);max-width:800px}
+.intro{font-size:20px;max-width:760px}
+.flow{display:grid;grid-template-columns:repeat(4,1fr);margin:30px 0 20px;background:#103c37;color:white;border-radius:22px;overflow:hidden}
+.step{position:relative;padding:26px 24px}
+.step+.step{border-left:1px solid #ffffff30}
+.step+.step:before{content:'›';position:absolute;top:31px;left:-12px;background:#103c37;border:1px solid #72928a;border-radius:50%;width:23px;text-align:center;line-height:22px;color:#c5f6be}
+.step b{display:block;font-size:40px;color:#b9f4b6;letter-spacing:-2px}
+.step span{display:block;color:#d2e6df;font-size:15px;margin-top:8px}
+.small{font-size:15px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:24px}
+article,.panel,details{background:white;border:1px solid var(--line);border-radius:15px;padding:24px}
+article p:last-child,details p:last-child,.panel p:last-child{margin:0}
+.label{color:var(--green);font-weight:700;font-size:14px;letter-spacing:.04em;margin-bottom:12px}
+.row{gap:8px;margin:22px 0 14px}
+button{color:var(--ink);font:inherit;font-weight:600;cursor:pointer;background:white;border:1px solid #aebfb9;border-radius:30px;padding:9px 17px}
+button[aria-pressed=true]{color:white;background:var(--green);border-color:var(--green)}
+button:hover{box-shadow:0 0 0 2px #90cdb7}
+table{width:100%;border-collapse:collapse;text-align:left}
+th,td{padding:13px 10px;border-bottom:1px solid var(--line)}
+th{font-size:14px;color:var(--muted)}
+.result{background:#e2f5e9;padding:18px;border-radius:10px;margin-top:20px}
+.result strong{color:#005d44}
+.result p{margin:4px 0 0;color:var(--ink)}
+details{margin-top:10px;padding:16px 21px}
+summary{cursor:pointer;font-weight:650}
+details p{margin:12px 0 0}
+code{font: .92em Consolas,monospace;overflow-wrap:anywhere;color:var(--green)}
+li{margin:10px 0}
+footer{padding:32px 0 60px}
+@media(max-width:760px){
+header,nav{gap:14px}.grid,.flow{grid-template-columns:1fr}
+.step{padding:18px 22px}.step b{font-size:30px;display:inline;margin-right:12px}
+.step+.step{border-top:1px solid #ffffff30;border-left:0}.step+.step:before{display:none}
+section{padding:30px 0}article,.panel{padding:16px}
+thead{display:none}tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}
+td{display:block;padding:2px;border:0}td:first-child{color:var(--green);font-weight:bold}
+td:before{content:attr(data-label);font-size:14px;color:var(--muted)}
+}
+</style>
+</head>
+<body>
+<header><strong class="logo"><i class="mark"></i>HoReCa Agent</strong>
+<nav><a href="#matching">Совпадения</a><a href="#checks">Проверки</a><a href="#db">База данных</a></nav></header>
+<main>
+<section>
+<h1>Как агент находит новые заведения</h1>
+<p class="intro">Python объединяет повторы и сверяет их с базой. ИИ ищет подтверждения открытия и рабочие контакты руководителя. PostgreSQL хранит результат и источники.</p>
+<div class="flow">
+<div class="step"><b>150</b>входящих записей<span>По 50 из трёх источников</span></div>
+<div class="step"><b>50</b>групп после сравнения<span>По три записи об одной точке</span></div>
+<div class="step"><b>50</b>новых заведений<span>Тестовая база была пустой</span></div>
+<div class="step"><b>0</b>повторных исследований<span>При повторном поступлении проверенной карточки</span></div>
+</div>
+<p class="small">Пример из автоматического теста с искусственными данными и имитацией ответа ИИ. Числа показывают один сценарий, а не статистику реальных открытий.</p>
+<div class="grid">
+<article><div class="label">Запуск</div><h3>Откуда берутся записи?</h3><p>Сейчас оператор запускает агента в терминале и задаёт город и запрос. Python получает карточки через API 2ГИС. Отдельные сборщики Telegram и СМИ ещё не подключены.</p></article>
+<article><div class="label">Порядок работы</div><h3>Когда подключается ИИ?</h3><p>После сравнения всей партии и сверки с базой. По умолчанию агент исследует до трёх кандидатов за запуск. Сначала берёт новые записи, затем повторяет незавершённые проверки.</p></article>
+</div>
+</section>
+<section id="matching">
+<h2>Одно заведение или два?</h2>
+<p>Выберите пример. Меняются данные второй записи и решение, которое примет программа.</p>
+<div class="row" id="cases"></div>
+<div class="panel">
+<table><thead><tr><th>Источник</th><th>Название</th><th>Адрес</th><th>Телефон</th></tr></thead>
+<tbody id="records"></tbody></table>
+<div class="result" aria-live="polite"><strong id="verdict"></strong><p id="reason"></p></div>
+</div>
+<details><summary>Какие правила применяет Python?</summary>
+<p>Одинаковый ID филиала в одном геосервисе даёт прямое совпадение. В остальных случаях нужны два совпадения из трёх полей — название, адрес, телефон. Известные названия, города и адреса не должны противоречить друг другу.</p>
+<p>Программа убирает лишние слова и знаки, приводит российские телефоны к сопоставимому виду и использует простую транслитерацию. Пустое поле совпадением не считается. Разные телефоны при одинаковом названии и адресе не мешают объединению.</p>
+<p>Если в базе подходят сразу несколько точек, входящая запись получает статус <code>CONFLICT</code>. Привязка к конкретному филиалу откладывается. Автоматического разрешения таких конфликтов пока нет.</p></details>
+</section>
+<section id="checks">
+<h2>Как проверяют открытие</h2>
+<div class="grid">
+<article><div class="label">LangGraph · два шага</div><h3>Исследование и извлечение</h3>
+<ol><li>Модель ищет в интернете сведения о конкретной точке, дате начала работы и руководителе. Сохраняет текст и ссылки.</li>
+<li>Если есть ссылки, второй вызов модели выделяет дату, категорию, имя, должность и рабочий контакт. Модель оценивает независимость публикаций и противоречия.</li></ol>
+<p>Анонс, ремонт и смена меню не подтверждают первое открытие.</p></article>
+<article><div class="label">Python · условия отбора</div><h3>Что нужно для сохранения отчёта?</h3>
+<ul><li>Ресторан, кафе, отель или глэмпинг.</li><li>Два разных домена среди ссылок из веб-поиска. Модель считает источники независимыми и не видит неразрешённых расхождений.</li><li>Первая фактическая дата открытия попадает в последние шесть календарных месяцев, включая сегодня.</li></ul>
+<p id="period"></p></article>
+</div>
+<details open><summary>Что означает статус VERIFIED?</summary>
+<p>Карточка прошла проверку открытия. Рабочий контакт пока необязателен. Если неизвестны имя или должность, программа убирает контакт из отчёта. В таблице контактов подтверждение хранится отдельно.</p>
+<p>Если подтверждений не хватает или исследование завершилось ошибкой, карточка получает <code>INCOMPLETE</code>. Повторная проверка возможна при следующем поступлении кандидата. Разные домены сами по себе не доказывают независимость публикаций.</p></details>
+</section>
+<section id="db">
+<h2>Как устроена база данных</h2>
+<p>У физической точки один постоянный <code>organization_id</code>. PostgreSQL создаёт UUID при добавлении организации и запрещает его изменение. Карточку узнают по данным или ID карты, затем связывают с этим UUID.</p>
+<details open><summary>Входящие записи · <code>incoming_candidates</code></summary>
+<p>Каждое поступление сохраняется со своим ID, номером партии, исходными полями и статусом обработки. Даже если три записи относятся к одному ресторану, здесь останутся все три. У спорной записи ссылка на организацию может быть пустой.</p></details>
+<details><summary>Заведения · <code>organizations</code></summary><p>Одна строка на точку. Здесь хранятся название, адрес, телефон, город, стадия проверки и итоговый отчёт. Новая запись проходит путь <code>NEW → RESEARCHING → VERIFIED</code> или остаётся на доработке. Проверенная точка повторно к ИИ не отправляется.</p></details>
+<details><summary>Источники · <code>organization_sources</code></summary><p>Версии сведений от сборщиков и ссылки из исследования. Например, у одного кафе могут быть карточка карты, публикация и страница сайта. Новый источник можно добавить к уже известной точке.</p></details>
+<details><summary>Руководители · <code>contacts</code></summary><p>Имя, должность, рабочий контакт и признак проверки. Таблица допускает нескольких людей, но текущая модель извлекает одного руководителя за исследование.</p></details>
+<details><summary>Результаты · <code>verification_results</code></summary><p>Для прошедшей отбор карточки сохраняются дата открытия, текст исследования, ссылки на записи источников и время проверки. Отдельная история решений по каждому спорному полю пока не ведётся.</p></details>
+</section>
+<footer><h3>Что видит пользователь Telegram?</h3><p>В «Сегодняшней подборке» бот показывает реальные карточки, проверенные сегодня по московскому времени, с учётом выбранных категорий. Настройки хранятся отдельно в <code>user_categories</code>. Автоматическая ежедневная рассылка пока не подключена.</p><a href="#">В начало</a></footer>
+</main>
+<script>
+const examples = [
+  ['Без телефона',['SEVER','Ленина, д. 10','—'],'Одна группа','Совпадают название и адрес. Отсутствие телефона не мешает объединить записи.'],
+  ['Без адреса',['Север','—','8 900 000-00-01'],'Одна группа','В этом примере есть только одна подходящая точка. Название и телефон совпали после нормализации.'],
+  ['Другой филиал',['Север','Ленина, 12','8 900 000-00-01'],'Две группы','Адреса разные. Даже общий номер сети не даёт оснований объединить два филиала.'],
+  ['Только название',['Север','—','—'],'Две группы','Совпало только название. Данных для автоматического объединения недостаточно.']
+];
+const first = ['Ресторан Север','ул. Ленина, 10','+7 (900) 000-00-01'];
+function select(index) {
+  const [,second,title,description] = examples[index];
+  const body = document.querySelector('#records');
+  body.replaceChildren();
+  [['2ГИС',...first],['Публикация',...second]].forEach(values => {
+    const row = body.insertRow();
+    values.forEach((value,i) => {
+      const cell = row.insertCell();
+      cell.dataset.label = ['', 'Название: ', 'Адрес: ', 'Телефон: '][i];
+      cell.textContent = value;
+    });
+  });
+  document.querySelector('#verdict').textContent = title;
+  document.querySelector('#reason').textContent = description;
+  document.querySelectorAll('#cases button').forEach((button,i) => button.setAttribute('aria-pressed',i===index));
+}
+examples.forEach(([label],index) => {
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.onclick = () => select(index);
+  document.querySelector('#cases').append(button);
+});
+select(0);
+const today = new Date();
+const start = new Date(today.getFullYear(),today.getMonth()-6,1);
+const last = new Date(start.getFullYear(),start.getMonth()+1,0).getDate();
+start.setDate(Math.min(today.getDate(),last));
+document.querySelector('#period').textContent = 'По дате вашего устройства подходят открытия с '+start.toLocaleDateString('ru-RU')+' по '+today.toLocaleDateString('ru-RU')+' включительно.';
+</script>
+</body>
+</html>
