@@ -41,15 +41,19 @@ def run(args, db, provider=None):
             print(f"Получено записей: {len(places)}. Записи в БД нет.", file=sys.stderr)
             return int(bool(failures))
         calls_per_place = 1 if provider.name == "deepseek" else 3
-        capacity = min(budget.calls // calls_per_place, budget.searches // 2)
+        fetch = provider.fetch()
+        searches_per_place = 3 if fetch else 2
+        if fetch:
+            calls_per_place += 1
+        capacity = min(budget.calls // calls_per_place, budget.searches // searches_per_place)
         if capacity < args.limit:
             print(f"Бюджет позволяет исследовать до {capacity} точек.", file=sys.stderr)
         if capacity == 0:
             return 1
         limit = min(args.limit, capacity)
-        research = build_graph(model, budget, today, search)
+        research = build_graph(model, budget, today, search, fetch, diagnostics=True)
 
-    discovery = Discovery(PostgresLeads(db, demo=args.demo), research, today)
+    discovery = Discovery(PostgresLeads(db, demo=args.demo), research, today, diagnostics=not args.demo)
     count = 0
     for result in discovery.run(places, limit):
         if isinstance(result, ResearchError):
@@ -64,10 +68,34 @@ def run(args, db, provider=None):
     return int(bool(discovery.errors or failures))
 
 
+
+def show_diagnostics(db):
+    if db.execute("SELECT to_regclass('organizations'),to_regclass('verification_results')").fetchone().count(None):
+        print("Таблицы исследования ещё не созданы.")
+        return
+    rows = db.execute("""
+        SELECT o.name, o.address, o.status, d.status, d.explanation
+        FROM organizations o
+        LEFT JOIN LATERAL (
+            SELECT v.status,v.explanation FROM verification_results v
+            WHERE v.organization_id=o.id AND v.field_name IN ('discovery','opening_date')
+            ORDER BY v.verified_at DESC,v.id DESC LIMIT 1
+        ) d ON true
+        WHERE NOT o.demo
+        ORDER BY o.name,o.address
+    """)
+    for name, address, status, result, reason in rows:
+        details = reason if result != "CONFIRMED" else "Дата открытия подтверждена"
+        print(f"{name} · {address or 'без адреса'} · {status} · "
+              f"{result or '—'} · {details or 'Подробности проверки не сохранены'}")
+
+
+
 def main():
     load_dotenv()
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--diagnostics", action="store_true", help="Показать причины последних проверок из БД")
     mode.add_argument("--demo", action="store_true")
     mode.add_argument("--city-id", help="ID города в 2ГИС")
     parser.add_argument("--city", help="Название города для поиска по трём источникам")
@@ -81,10 +109,10 @@ def main():
     args = parser.parse_args()
     if min(args.limit, args.pages, args.max_calls, args.max_searches) < 1:
         parser.error("Лимиты должны быть положительными")
-    if args.demo and args.collect_only:
+    if (args.demo or args.diagnostics) and args.collect_only:
         parser.error("--collect-only требует реальные инструменты")
     provider = None
-    if not args.demo:
+    if not args.demo and not args.diagnostics:
         from .discovery.providers import Provider
         if not args.city or not args.city.strip():
             parser.error("Укажи --city вместе с --city-id для поиска по трём источникам")
@@ -101,6 +129,9 @@ def main():
         if args.collect_only:
             return run(args, None, provider)
         with psycopg.connect(database_url, autocommit=True, connect_timeout=5) as db:
+            if args.diagnostics:
+                show_diagnostics(db)
+                return 0
             return run(args, db, provider)
     except psycopg.Error as exc:
         parser.error(f"Ошибка PostgreSQL ({type(exc).__name__}). Проверь DATABASE_URL и доступ к базе.")

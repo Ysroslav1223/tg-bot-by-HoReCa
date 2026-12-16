@@ -11,8 +11,8 @@ from openai import OpenAIError
 from pydantic import BaseModel
 
 from .domain import Category, Finding, Place, Report, cutoff
-from .web_search import Budget, LimitReached, public_url, web_search
-from .service import ResearchError
+from .web_search import Budget, LimitReached, WebProviderError, public_url, web_search
+from .service import IncompleteResearch, ResearchError
 from .matching import identity
 
 
@@ -40,6 +40,8 @@ class ReconciledFinding(ExtractedFinding):
 class State(TypedDict, total=False):
     place: dict
     documents: dict[str, str]
+    pages: dict[str, str]
+    reason: str
     sources: list[str]
     finding: ReconciledFinding
 
@@ -85,6 +87,8 @@ EXTRACT = (
     "подтверждены открытие, адрес и дата. independent=true только для разных авторов "
     "и первоисточников, исключи перепечатки. Можно подтвердить дату по официальному "
     "сайту (official_opening_source), если независимый operating_source описывает "
+    "ту же точку. Для даты на официальном сайте используй отдельно переданный текст "
+    "прочитанной страницы, когда он доступен. Operating_source описывает "
     "действующий ресторан по тому же адресу. Иначе эти поля null. Неизвестные сведения и спорный телефон "
     "оставь null. manager, role, business_contact и contact_source извлекай из одного "
     "документа, явно связывающего руководителя точки и его публичный рабочий контакт. "
@@ -134,7 +138,21 @@ def supported_contact(facts, text):
     return False
 
 
-def verify(facts, docs, today):
+def official_page_has_date(facts, page):
+    return contains_all(page, facts.confirmed_name, facts.confirmed_address) and any(
+        dated(line, facts.opened)
+        and re.search(r"открытие|открыл|начал[аи]? работу", line.casefold())
+        and not re.search(r"планиру|откроется|состоится|анонс|предстоя", line.casefold())
+        for line in page.splitlines()
+    )
+
+
+def supports_operation(facts, text):
+    return (contains_all(text, facts.confirmed_name, facts.confirmed_address)
+            and bool(re.search(r"работает|подают|предлагают|принимает гостей", text.casefold())))
+
+
+def verify(facts, docs, today, pages=None):
     if not (facts.new_location and facts.opened and cutoff(today) <= facts.opened <= today):
         return []
     evidence = {}
@@ -156,9 +174,9 @@ def verify(facts, docs, today):
     if not sources:
         official = facts.official_opening_source
         operating = facts.operating_source
-        if not (official in evidence.values() and operating in docs and
-                contains_all(docs[operating], facts.confirmed_name, facts.confirmed_address) and
-                re.search(r"работает|подают|предлагают|принимает гостей", docs[operating].casefold())):
+        official_date = (official in evidence.values() if pages is None
+                         else official_page_has_date(facts, pages.get(official, "")))
+        if not (official_date and supports_operation(facts, docs.get(operating, ""))):
             return []
         pair = facts.model_copy(update={"opening_sources": [official, operating]})
         sources = confirmed_sources(pair, [official, operating])
@@ -174,7 +192,25 @@ def verify(facts, docs, today):
     return sources
 
 
-def build_graph(model, budget=None, today=None, search=web_search):
+def failure_reason(facts, pages, docs):
+    if facts.unresolved_conflict:
+        return "Не удалось разрешить противоречия в источниках."
+    if not facts.opened or not facts.new_location:
+        return "Не подтверждена дата фактического открытия."
+    if not facts.category:
+        return "Не определена категория заведения."
+    if not facts.independent:
+        return "Не подтверждена независимость источников."
+    if pages is not None and facts.official_opening_source not in pages:
+        return "Официальная страница с датой открытия не найдена или недоступна."
+    if pages is not None and not official_page_has_date(facts, pages[facts.official_opening_source]):
+        return "На прочитанной официальной странице не подтверждена дата открытия по этому адресу."
+    if not supports_operation(facts, docs.get(facts.operating_source, "")):
+        return "Нет независимого подтверждения, что точка работает по этому адресу."
+    return "Не удалось подтвердить открытие двумя независимыми источниками."
+
+
+def build_graph(model, budget=None, today=None, search=web_search, fetch=None, *, diagnostics=False):
     today = today or date.today()
     budget = budget or Budget()
     extractor = model.with_structured_output(ReconciledFinding, strict=True)
@@ -191,7 +227,8 @@ def build_graph(model, budget=None, today=None, search=web_search):
         results = search(model, budget, RESEARCH + f" Сегодня {today}.", data, query=query)
         for url, doc in results.items():
             docs[url] = docs.get(url, "") + "\n" + doc["text"]
-        return {"documents": docs, "sources": []}
+        pages = fetch(budget, list(results)) if fetch and results else {}
+        return {"documents": docs, "pages": pages, "sources": []}
 
     def management(state):
         place = state["place"]
@@ -204,18 +241,25 @@ def build_graph(model, budget=None, today=None, search=web_search):
         return {"documents": docs}
 
     def extract(state):
-        data = json.dumps([state["place"], state["documents"]], ensure_ascii=False)
+        data = json.dumps([state["place"], state["documents"], state["pages"]], ensure_ascii=False)
         facts = budget.invoke(extractor, [("system", EXTRACT), ("human", data)])
         if facts is None:
             raise ValueError("Нет результата анализа")
         original = Place(**state["place"])
         confirmed = replace(original, name=facts.confirmed_name or "", address=facts.confirmed_address or "")
         if original.address and identity(original)[1] != identity(confirmed)[1]:
-            return {"sources": []}
+            return {"sources": [], "reason": "Адрес в источниках расходится с адресом карточки."}
         if original.name and identity(replace(original, name=original.name.split(",")[0].replace("&", " и ")))[0] != identity(confirmed)[0]:
-            return {"sources": []}
-        sources = verify(facts, state["documents"], today)
-        return {"finding": facts, "sources": sources}
+            return {"sources": [], "reason": "Название точки не совпало с карточкой."}
+        pages = state["pages"] if fetch else None
+        sources = verify(facts, state["documents"], today, pages)
+        reason = ""
+        if not sources:
+            if facts.opened and not cutoff(today) <= facts.opened <= today:
+                reason = "Дата открытия за пределами периода."
+            else:
+                reason = failure_reason(facts, pages, state["documents"])
+        return {"finding": facts, "sources": sources, "reason": reason}
 
     graph = StateGraph(State)
     graph.add_node("research", research)
@@ -227,13 +271,21 @@ def build_graph(model, budget=None, today=None, search=web_search):
     graph.add_edge("extract", END)
     workflow = graph.compile()
 
-    def investigate(place: Place) -> Report | None:
+    def investigate(place: Place) -> Report | IncompleteResearch | None:
         try:
             state = workflow.invoke({"place": asdict(place)})
-        except (OpenAIError, ValueError, OutputParserException, LimitReached) as exc:
-            raise ResearchError(f"{place.id}: ошибка анализа {type(exc).__name__}") from exc
+        except WebProviderError as exc:
+            raise ResearchError(str(exc), status="API_ERROR") from exc
+        except LimitReached as exc:
+            raise ResearchError(str(exc), status="BUDGET_EXHAUSTED") from exc
+        except (OpenAIError, ValueError, OutputParserException) as exc:
+            status = getattr(exc, "status_code", None)
+            label = f"{type(exc).__name__} (HTTP {status})" if status else type(exc).__name__
+            tag = "API_ERROR" if isinstance(exc, OpenAIError) and status else "RESEARCH_ERROR"
+            raise ResearchError(f"Ошибка анализа: {label}", status=tag) from exc
         if not state["sources"]:
-            return None
+            reason = state.get("reason") or "Найдено меньше двух источников о точке."
+            return IncompleteResearch(reason) if diagnostics else None
         facts = state["finding"]
         finding = Finding(**facts.model_dump(include=set(Finding.__annotations__)))
         confirmed = replace(place, versions=(), category=facts.category, name=facts.confirmed_name,

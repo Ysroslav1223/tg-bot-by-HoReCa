@@ -5,7 +5,7 @@ from functools import partial
 
 from langchain_openai import ChatOpenAI
 
-from .web_search import deepseek_search, routerai_search, web_search
+from .web_search import deepseek_search, routerai_fetch, routerai_search, web_search
 
 
 @dataclass(frozen=True)
@@ -53,3 +53,8 @@ class Provider:
         if self.name == "routerai":
             return partial(routerai_search, key=self.key, model_id=self.model)
         return web_search
+
+    def fetch(self):
+        if self.name == "routerai":
+            return partial(routerai_fetch, key=self.key, model_id=self.model)
+        return None

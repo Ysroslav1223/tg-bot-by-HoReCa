@@ -103,8 +103,7 @@ def deepseek_search(model, budget, task, data, *, query, key):
     return docs
 
 
-def routerai_search(model, budget, task, data, *, query, key, model_id):
-    """Use only the source excerpts returned in RouterAI citation metadata."""
+def routerai_documents(budget, messages, *, key, model_id, options, operation, limit):
     from langchain_core.runnables import RunnableLambda
 
     def search(messages):
@@ -114,7 +113,7 @@ def routerai_search(model, budget, task, data, *, query, key, model_id):
             json={
                 "model": model_id,
                 "messages": [{"role": role, "content": text} for role, text in messages],
-                "plugins": [{"id": "web", "engine": "exa", "max_results": 3}],
+                **options,
                 "reasoning": {"enabled": False},
                 "max_tokens": 400,
             },
@@ -124,15 +123,12 @@ def routerai_search(model, budget, task, data, *, query, key, model_id):
         return response.json()
 
     try:
-        payload = budget.invoke(RunnableLambda(search), [
-            ("system", task + " Используй веб-поиск и укажи источники."),
-            ("user", query),
-        ], web=True)
+        payload = budget.invoke(RunnableLambda(search), messages, web=True)
         annotations = payload["choices"][0]["message"].get("annotations") or []
     except httpx.HTTPStatusError as error:
-        raise ValueError(f"RouterAI Search HTTP {error.response.status_code}") from None
-    except (httpx.HTTPError, KeyError, IndexError, TypeError, AttributeError) as error:
-        raise ValueError("Некорректный ответ RouterAI Search") from None
+        raise WebProviderError(f"RouterAI {operation} HTTP {error.response.status_code}") from None
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, AttributeError, ValueError) as error:
+        raise WebProviderError(f"RouterAI {operation}: {type(error).__name__}") from None
     docs = {}
     for annotation in annotations:
         if not isinstance(annotation, dict) or annotation.get("type") != "url_citation":
@@ -142,5 +138,27 @@ def routerai_search(model, budget, task, data, *, query, key, model_id):
             continue
         url, content = citation.get("url"), citation.get("content")
         if isinstance(url, str) and public_url(url) and isinstance(content, str) and content.strip():
-            docs.setdefault(url, {"text": content.strip()[:1200]})
+            docs.setdefault(url, {"text": content.strip()[:limit]})
     return docs
+
+
+class WebProviderError(ValueError):
+    """Sanitized failure, safe to show in verification diagnostics."""
+
+
+def routerai_search(model, budget, task, data, *, query, key, model_id):
+    return routerai_documents(budget, [("system", task + " Используй веб-поиск."),
+                                       ("user", query)],
+                             key=key, model_id=model_id, operation="Search", limit=1200,
+                             options={"plugins": [{"id": "web", "engine": "exa", "max_results": 3}]})
+
+
+def routerai_fetch(budget, urls, *, key, model_id):
+    urls = list(dict.fromkeys(url for url in urls if public_url(url)))[:3]
+    if not urls:
+        return {}
+    docs = routerai_documents(budget, [("user", "Прочитай указанные страницы и найди дату открытия.")],
+                             key=key, model_id=model_id, operation="Fetch", limit=6500,
+                             options={"tools": [{"type": "routerai:web_fetch", "parameters": {
+                                 "urls": urls, "max_content_tokens": 1800}}]})
+    return {url: doc["text"] for url, doc in docs.items() if url in urls}

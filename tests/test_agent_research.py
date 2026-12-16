@@ -77,6 +77,15 @@ class EvidenceTests(unittest.TestCase):
         self.assertFalse(verify(facts, {**docs, SECOND: docs[SECOND].replace("Мира 1", "Мира 10")}, TODAY))
         self.assertFalse(verify(facts.model_copy(update={"independent": False}), docs, TODAY))
 
+    def test_official_date_must_be_on_fetched_page(self):
+        facts = finding(official_opening_source=FIRST, operating_source=SECOND,
+                        opening_sources=[FIRST])
+        docs = {FIRST: POST, SECOND: "Север, Мира 1, работает ежедневно."}
+        self.assertFalse(verify(facts, docs, TODAY, pages={}))
+        self.assertFalse(verify(facts, docs, TODAY, pages={FIRST: "Север, Мира 1"}))
+        pages = {FIRST: "# Север\nМира 1\n### Открытие ресторана 1 декабря 2026"}
+        self.assertCountEqual(verify(facts, docs, TODAY, pages=pages), [FIRST, SECOND])
+
     def test_date_window(self):
         for day, expected in [("2026-06-15", False), ("2026-06-16", True),
                               ("2026-12-16", True), ("2026-12-17", False)]:
