@@ -32,9 +32,23 @@ def same_card(left: Place, right: Place) -> bool:
                 and (left.source_type, left.id) == (right.source_type, right.id))
 
 
+def branch_conflict(left: Place, right: Place) -> bool:
+    """Different cards from one map need corroborating branch details."""
+    if (not left.id or not right.id or left.id == right.id
+            or left.source_type != right.source_type
+            or left.source_type not in {"DGIS", "YANDEX_MAPS"}):
+        return False
+    _, address, phone, _ = identity(left)
+    _, other_address, other_phone, _ = identity(right)
+    return (not address or address != other_address
+            or bool(phone and other_phone and phone != other_phone))
+
+
 def matches(left: Place, right: Place) -> bool:
     if same_card(left, right):
         return True
+    if branch_conflict(left, right):
+        return False
     if left.city_id and right.city_id and left.city_id != right.city_id:
         return False
     first = identity(left)
@@ -60,7 +74,8 @@ def group_places(places: Iterable[Place]) -> list[list[Place]]:
     groups: list[list[Place]] = []
     for place in ordered:
         exact = [g for g in groups if any(same_card(place, p) for p in g)]
-        possible = exact or [g for g in groups if matches(place, representative(g))]
+        possible = exact or [g for g in groups if matches(place, representative(g))
+                             and not any(branch_conflict(place, member) for member in g)]
         if len(possible) == 1:
             possible[0].append(place)
         else:

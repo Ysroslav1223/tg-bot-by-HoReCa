@@ -10,7 +10,7 @@ from langgraph.graph import END, START, StateGraph
 from openai import OpenAIError
 from pydantic import BaseModel
 
-from .domain import Category, Finding, Place, Report, cutoff
+from .domain import Category, Finding, Place, Report, ReviewOutcome, cutoff
 from .web_search import Budget, LimitReached, WebProviderError, public_url, web_search
 from .service import IncompleteResearch, ResearchError
 from .matching import identity
@@ -152,8 +152,10 @@ def supports_operation(facts, text):
             and bool(re.search(r"работает|подают|предлагают|принимает гостей", text.casefold())))
 
 
-def verify(facts, docs, today, pages=None):
-    if not (facts.new_location and facts.opened and cutoff(today) <= facts.opened <= today):
+def verify(facts, docs, today, pages=None, *, include_expired=False):
+    if not (facts.new_location and facts.opened and facts.opened <= today):
+        return []
+    if not include_expired and facts.opened < cutoff(today):
         return []
     evidence = {}
     for url, text in docs.items():
@@ -252,7 +254,8 @@ def build_graph(model, budget=None, today=None, search=web_search, fetch=None, *
         if original.name and identity(replace(original, name=original.name.split(",")[0].replace("&", " и ")))[0] != identity(confirmed)[0]:
             return {"sources": [], "reason": "Название точки не совпало с карточкой."}
         pages = state["pages"] if fetch else None
-        sources = verify(facts, state["documents"], today, pages)
+        # A past opening must pass the same evidence checks before rejection.
+        sources = verify(facts, state["documents"], today, pages, include_expired=True)
         reason = ""
         if not sources:
             if facts.opened and not cutoff(today) <= facts.opened <= today:
@@ -271,7 +274,7 @@ def build_graph(model, budget=None, today=None, search=web_search, fetch=None, *
     graph.add_edge("extract", END)
     workflow = graph.compile()
 
-    def investigate(place: Place) -> Report | IncompleteResearch | None:
+    def investigate(place: Place) -> Report | IncompleteResearch | ReviewOutcome | None:
         try:
             state = workflow.invoke({"place": asdict(place)})
         except WebProviderError as exc:
@@ -283,10 +286,14 @@ def build_graph(model, budget=None, today=None, search=web_search, fetch=None, *
             label = f"{type(exc).__name__} (HTTP {status})" if status else type(exc).__name__
             tag = "API_ERROR" if isinstance(exc, OpenAIError) and status else "RESEARCH_ERROR"
             raise ResearchError(f"Ошибка анализа: {label}", status=tag) from exc
+        if state.get("finding") and state["finding"].unresolved_conflict:
+            return ReviewOutcome.CONFLICT
         if not state["sources"]:
             reason = state.get("reason") or "Найдено меньше двух источников о точке."
             return IncompleteResearch(reason) if diagnostics else None
         facts = state["finding"]
+        if facts.opened < cutoff(today):
+            return ReviewOutcome.REJECTED
         finding = Finding(**facts.model_dump(include=set(Finding.__annotations__)))
         confirmed = replace(place, versions=(), category=facts.category, name=facts.confirmed_name,
                             address=facts.confirmed_address, phone=facts.confirmed_phone or "")
