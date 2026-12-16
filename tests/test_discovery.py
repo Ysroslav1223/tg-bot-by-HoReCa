@@ -85,6 +85,29 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM organizations").fetchone()[0], 1)
         self.assertEqual(self.db.execute("SELECT count(*) FROM horeca_leads_backup").fetchone()[0], 1)
 
+    def test_shared_phone_does_not_bind_another_map_id_on_later_import(self):
+        store = PostgresLeads(self.db, demo=False)
+        first = Place("a", "Coffee", "Street 1", "123")
+        partial = replace(first, id="b", address="")
+        [(original, _)] = store.prepare([[first]], 1)
+        self.assertFalse(list(store.prepare([[partial]], 1)))
+        self.assertEqual(self.db.execute("""
+            SELECT organization_id, processing_status FROM incoming_candidates WHERE external_id='b'
+        """).fetchall(), [(None, "CONFLICT")])
+        self.assertEqual(self.db.execute("SELECT id FROM organizations").fetchall(), [(original,)])
+        [(second, _)] = store.prepare([[replace(partial, address="Street 2")]], 1)
+        self.assertNotEqual(original, second)
+
+    def test_same_batch_conflicting_map_phones_do_not_create_duplicate(self):
+        store = PostgresLeads(self.db, demo=False)
+        first = Place("a", "Coffee", "Street 1", "123")
+        other = replace(first, id="b", phone="456")
+        [(original, _)] = store.prepare([[first], [other]], 2)
+        self.assertEqual(self.db.execute("SELECT id FROM organizations").fetchall(), [(original,)])
+        self.assertEqual(self.db.execute("""
+            SELECT organization_id, processing_status FROM incoming_candidates WHERE external_id='b'
+        """).fetchall(), [(None, "CONFLICT")])
+
     def test_ambiguous_branch_and_retry(self):
         store = PostgresLeads(self.db, demo=False)
         first = Place("a", "Coffee", "Street 1", "123")

@@ -7,7 +7,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from .domain import Place, Report
-from .matching import identity, matches, representative
+from .matching import branch_conflict, identity, matches, representative
 
 
 def serialize(report: Report) -> str:
@@ -136,10 +136,13 @@ class PostgresLeads:
                 ids = set()
                 for item in group:
                     ids.update(aliases.get((item.source_type, item.id), ()))
+                conflict = False
                 if not ids:
                     ids = {org for org, saved in known.items() if matches(place, saved)}
+                    conflict = any(branch_conflict(item, old) for org in ids
+                                   for old in previous.get(org, ()) for item in group)
                 insufficient = not place.name or sum(bool(v) for v in identity(place)[:3]) < 2
-                if len(ids) > 1 or (not ids and insufficient):
+                if conflict or len(ids) > 1 or (not ids and insufficient):
                     for item in group:
                         self._record(batch, item, None, "CONFLICT" if ids else "INCOMPLETE")
                     continue
@@ -151,7 +154,8 @@ class PostgresLeads:
                         INSERT INTO organizations (demo,name,address,phone,city)
                         VALUES (%s,%s,%s,%s,%s) RETURNING id
                     """, (self.demo, place.name, place.address, place.phone, place.city)).fetchone()[0]
-                known[org] = place
+                # Compare organization details separately from individual map IDs.
+                known[org] = replace(place, id="")
                 candidates[org] = place
                 for item in group:
                     if item.id and item.source_type in {"DGIS", "YANDEX_MAPS"}:
