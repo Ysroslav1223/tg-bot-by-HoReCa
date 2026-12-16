@@ -10,7 +10,7 @@ from app.discovery.matching import group_places
 
 
 class CollectionTests(unittest.TestCase):
-    def test_three_forced_calls_and_partial_failure(self):
+    def test_three_autonomous_calls_and_partial_failure(self):
         calls = []
 
         def make_source(name):
@@ -23,17 +23,18 @@ class CollectionTests(unittest.TestCase):
             return search
 
         def bind(tools, tool_choice, **kwargs):
-            self.assertEqual(tools[0].name, tool_choice)
+            self.assertEqual(tool_choice, "required")
+            selected = tools[-1].name
             planner = Mock()
             planner.invoke.return_value = AIMessage(content="", tool_calls=[
-                {"id": "test", "name": tool_choice, "args": {"query": "кафе"}}])
+                {"id": "test", "name": selected, "args": {"query": "кафе"}}])
             return planner
 
         model = Mock()
         model.bind_tools.side_effect = bind
         names = ["search_maps", "search_telegram", "search_web"]
         result = collect(model, [make_source(name) for name in names], "Find cafes")
-        self.assertEqual(calls, [(name, "кафе") for name in names])
+        self.assertEqual(calls, [(name, "кафе") for name in reversed(names)])
         self.assertEqual(result["failures"], ["search_telegram"])
         self.assertEqual(len(result["venues"]), 2)
         self.assertEqual(len(group_places(result["venues"])), 1)
@@ -56,12 +57,12 @@ class CollectionTests(unittest.TestCase):
             category="Кафе", independent=True, unresolved_conflict=False,
             opened=date.today(), opening_sources=urls, new_location=True,
             manager=None, role=None, business_contact=None, confirmed_name="Север",
-            confirmed_address="Ленина 10", confirmed_phone="222")
+            confirmed_address="Ленина 10", confirmed_phone="222", contact_source=None)
         model.with_structured_output.return_value.invoke.return_value = facts
         investigate = build_graph(model)
         place = Place("1", "Север", "Ленина 10", "111", versions=(
-            {"source_type": "TELEGRAM", "source_url": urls[0], "phone": "222"},
-            {"source_type": "WEB", "source_url": urls[1], "phone": "111"}))
+            {"source_type": "TELEGRAM", "source_url": urls[0], "excerpt": f"Север Ленина 10 открыт {date.today()} тел. 222", "phone": "222"},
+            {"source_type": "WEB", "source_url": urls[1], "excerpt": f"Север Ленина 10 начал работу {date.today()}", "phone": "111"}))
         report = investigate(place)
         self.assertEqual(report.place.phone, "222")
         self.assertEqual(report.place.versions, ())
