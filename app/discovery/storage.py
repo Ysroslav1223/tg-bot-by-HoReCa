@@ -198,13 +198,22 @@ class PostgresLeads:
             """, (batch, list(pending)))
         return pending.items()
 
-    def finish(self, org: UUID, report: Report | None) -> bool:
+    def finish(self, org: UUID, report: Report | None, *, diagnostic=None) -> bool:
         with self.db.transaction():
             updated = self.db.execute("""
                 UPDATE organizations SET status='INCOMPLETE',updated_at=now()
                 WHERE id=%s AND status='RESEARCHING' AND updated_at=%s
             """, (org, self.reservations.get(org)))
-            if not updated.rowcount or report is None:
+            if not updated.rowcount:
+                return False
+            if diagnostic:
+                status, reason = diagnostic
+                self.db.execute("""
+                    INSERT INTO verification_results
+                        (organization_id,field_name,status,explanation,source_ids)
+                    VALUES (%s,'discovery',%s,%s,ARRAY[]::uuid[])
+                """, (org, status, reason))
+            if report is None:
                 return False
             clean = replace(report, place=replace(report.place, versions=()))
             save_payload(self.db, org, json.loads(serialize(clean)))
