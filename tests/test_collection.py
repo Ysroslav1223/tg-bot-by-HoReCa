@@ -1,0 +1,69 @@
+import unittest
+from unittest.mock import Mock
+
+from langchain.tools import tool
+from langchain_core.messages import AIMessage
+
+from app.discovery.collect import collect
+from app.discovery.domain import Place
+from app.discovery.matching import group_places
+
+
+class CollectionTests(unittest.TestCase):
+    def test_three_forced_calls_and_partial_failure(self):
+        calls = []
+
+        def make_source(name):
+            @tool(name, description="Test source")
+            def search(query: str):
+                calls.append((name, query))
+                if name == "search_telegram":
+                    raise TimeoutError
+                return [Place(name, "Север", "Ленина 10", source_type=name)]
+            return search
+
+        def bind(tools, tool_choice, **kwargs):
+            self.assertEqual(tools[0].name, tool_choice)
+            planner = Mock()
+            planner.invoke.return_value = AIMessage(content="", tool_calls=[
+                {"id": "test", "name": tool_choice, "args": {"query": "кафе"}}])
+            return planner
+
+        model = Mock()
+        model.bind_tools.side_effect = bind
+        names = ["search_maps", "search_telegram", "search_web"]
+        result = collect(model, [make_source(name) for name in names], "Find cafes")
+        self.assertEqual(calls, [(name, "кафе") for name in names])
+        self.assertEqual(result["failures"], ["search_telegram"])
+        self.assertEqual(len(result["venues"]), 2)
+        self.assertEqual(len(group_places(result["venues"])), 1)
+
+    def test_order_does_not_change_group(self):
+        a = Place("1", "Север", "Ленина 10", "111")
+        b = Place("2", "SEVER", "Ленина 10", "222", source_type="TELEGRAM")
+        single = Place("3", "Луна", "Мира 1", source_type="WEB")
+        self.assertEqual(group_places([a, b, single]), group_places([single, b, a]))
+        self.assertEqual(sorted(map(len, group_places([a, b, single]))), [1, 2])
+
+    def test_graph_reconciles_versions_and_rejects_conflict(self):
+        from datetime import date
+        from app.discovery.research import ReconciledFinding, build_graph
+
+        urls = ["https://t.me/public_channel/1", "https://venue.example/news"]
+        model = Mock()
+        model.bind_tools.return_value.invoke.return_value = AIMessage(content="Два сообщения")
+        facts = ReconciledFinding(
+            category="Кафе", independent=True, unresolved_conflict=False,
+            opened=date.today(), opening_sources=urls, new_location=True,
+            manager=None, role=None, business_contact=None, confirmed_name="Север",
+            confirmed_address="Ленина 10", confirmed_phone="222")
+        model.with_structured_output.return_value.invoke.return_value = facts
+        investigate = build_graph(model)
+        place = Place("1", "Север", "Ленина 10", "111", versions=(
+            {"source_type": "TELEGRAM", "source_url": urls[0], "phone": "222"},
+            {"source_type": "WEB", "source_url": urls[1], "phone": "111"}))
+        report = investigate(place)
+        self.assertEqual(report.place.phone, "222")
+        self.assertEqual(report.place.versions, ())
+        facts.unresolved_conflict = True
+        self.assertIsNone(investigate(place))

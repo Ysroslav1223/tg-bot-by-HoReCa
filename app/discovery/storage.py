@@ -1,5 +1,5 @@
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -7,7 +7,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from .domain import Place, Report
-from .matching import matches, representative
+from .matching import identity, matches, representative
 
 
 def serialize(report: Report) -> str:
@@ -16,6 +16,10 @@ def serialize(report: Report) -> str:
 
 def save_payload(db, organization_id, payload, timestamp=None):
     info = payload["finding"]
+    place = payload["place"]
+    db.execute("""
+        UPDATE organizations SET name=%s,address=%s,phone=%s,city=%s WHERE id=%s
+    """, (place["name"], place["address"], place.get("phone"), place.get("city"), organization_id))
     db.execute("""
         UPDATE organizations SET payload=%s, category=%s, opening_date=%s,
             status='VERIFIED', last_verified_at=coalesce(%s, now()), updated_at=coalesce(%s, now())
@@ -38,8 +42,9 @@ def save_payload(db, organization_id, payload, timestamp=None):
         # The report does not yet attribute a contact to an individual URL.
         db.execute("""
             INSERT INTO contacts (organization_id, full_name, position, business_contact)
-            VALUES (%s,%s,%s,%s)
-        """, (organization_id, info["manager"], info["role"], info.get("business_contact")))
+            SELECT %s,%s,%s,%s WHERE NOT EXISTS (SELECT 1 FROM contacts WHERE organization_id=%s
+                AND full_name=%s AND position=%s AND business_contact IS NOT DISTINCT FROM %s)
+        """, (organization_id, info["manager"], info["role"], info.get("business_contact")) * 2)
 
 
 def initialize(db):
@@ -67,11 +72,19 @@ def initialize(db):
         db.execute("ALTER TABLE horeca_leads RENAME TO horeca_leads_backup")
 
 
+def same_information(left: Place, right: Place) -> bool:
+    return (left.source_type, left.name, left.address, left.city, left.phone,
+            left.excerpt, left.published_at) == (
+            right.source_type, right.name, right.address, right.city, right.phone,
+            right.excerpt, right.published_at)
+
+
 class PostgresLeads:
     def __init__(self, db: psycopg.Connection, *, demo: bool):
         self.db = db
         self.demo = demo
         initialize(db)
+        self.reservations = {}
 
     def _record(self, batch, place, org, status):
         raw = Jsonb(asdict(place))
@@ -83,13 +96,15 @@ class PostgresLeads:
               place.id or None, place.name, place.address, place.phone, place.city, raw, status))
         if org is None or not (place.id or place.source_url):
             return
-        self.db.execute("""
+        inserted = self.db.execute("""
             INSERT INTO organization_sources (organization_id,source_type,source_name,source_url,
-                external_id,name,address,phone,city,raw_data)
-            SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+                external_id,name,address,phone,city,raw_data,published_at,raw_text)
+            SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
             WHERE NOT EXISTS (SELECT 1 FROM organization_sources WHERE organization_id=%s AND raw_data=%s)
         """, (org, place.source_type, place.source_name or place.source_type, place.source_url or None,
-              place.id or None, place.name, place.address, place.phone, place.city, raw, org, raw))
+              place.id or None, place.name, place.address, place.phone, place.city, raw,
+              place.published_at or None, place.excerpt, org, raw))
+        return inserted.rowcount == 1
 
     def prepare(self, groups: list[list[Place]], limit: int):
         batch = uuid4()
@@ -115,6 +130,7 @@ class PostgresLeads:
                 known[org] = representative([known[org], *records])
 
             candidates = {}
+            changed = set()
             for group in groups:
                 place = representative(group)
                 ids = set()
@@ -122,7 +138,8 @@ class PostgresLeads:
                     ids.update(aliases.get((item.source_type, item.id), ()))
                 if not ids:
                     ids = {org for org, saved in known.items() if matches(place, saved)}
-                if len(ids) > 1 or (not ids and not place.name):
+                insufficient = not place.name or sum(bool(v) for v in identity(place)[:3]) < 2
+                if len(ids) > 1 or (not ids and insufficient):
                     for item in group:
                         self._record(batch, item, None, "CONFLICT" if ids else "INCOMPLETE")
                     continue
@@ -139,21 +156,38 @@ class PostgresLeads:
                 for item in group:
                     if item.id and item.source_type in {"DGIS", "YANDEX_MAPS"}:
                         aliases.setdefault((item.source_type, item.id), set()).add(org)
-                    self._record(batch, item, org, "MATCHED")
+                    if self._record(batch, item, org, "MATCHED"):
+                        records = previous.setdefault(org, [])
+                        if not any(same_information(item, old) for old in records):
+                            changed.add(org)
+                        records.append(item)
+
+            # A new claim invalidates an in-flight decision based on an older snapshot.
+            self.db.execute("""
+                UPDATE organizations SET status='NEW', updated_at=now()
+                WHERE id=ANY(%s) AND status IN ('VERIFIED','RESEARCHING')
+            """, (list(changed),))
 
             # Process unseen candidates before retries so failures cannot exhaust every run.
             jobs = self.db.execute("""
-                SELECT id FROM organizations
+                SELECT id,payload FROM organizations
                 WHERE id=ANY(%s) AND (status IN ('NEW','INCOMPLETE') OR
                     (status='RESEARCHING' AND updated_at < now() - interval '1 hour'))
                 ORDER BY (status='NEW') DESC, updated_at, array_position(%s::uuid[], id)
                 LIMIT %s FOR UPDATE
             """, (list(candidates), list(candidates), limit))
-            for (org,) in jobs:
-                pending[org] = candidates[org]
-            self.db.execute("""
-                UPDATE organizations SET status='RESEARCHING',updated_at=now() WHERE id=ANY(%s)
+            for org, payload in jobs:
+                versions = [asdict(item) for item in previous.get(org, [])]
+                versions.sort(key=lambda item: json.dumps(item, sort_keys=True))
+                if payload:
+                    versions.append({"source_type": "PREVIOUS", "place": payload["place"],
+                                     "finding": payload["finding"], "sources": payload["sources"]})
+                pending[org] = replace(candidates[org], versions=tuple(versions))
+            reservations = self.db.execute("""
+                UPDATE organizations SET status='RESEARCHING',updated_at=clock_timestamp()
+                WHERE id=ANY(%s) RETURNING id, updated_at
             """, (list(pending),))
+            self.reservations.update(reservations.fetchall())
             self.db.execute("""
                 UPDATE incoming_candidates SET processing_status='QUEUED'
                 WHERE batch_id=%s AND organization_id=ANY(%s)
@@ -164,9 +198,10 @@ class PostgresLeads:
         with self.db.transaction():
             updated = self.db.execute("""
                 UPDATE organizations SET status='INCOMPLETE',updated_at=now()
-                WHERE id=%s AND status='RESEARCHING'
-            """, (org,))
+                WHERE id=%s AND status='RESEARCHING' AND updated_at=%s
+            """, (org, self.reservations.get(org)))
             if not updated.rowcount or report is None:
                 return False
-            save_payload(self.db, org, json.loads(serialize(report)))
+            clean = replace(report, place=replace(report.place, versions=()))
+            save_payload(self.db, org, json.loads(serialize(clean)))
             return True

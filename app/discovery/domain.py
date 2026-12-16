@@ -22,6 +22,9 @@ class Place:
     source_name: str = ""
     source_url: str = ""
     city_id: str = ""
+    published_at: str = ""
+    excerpt: str = ""
+    versions: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True)

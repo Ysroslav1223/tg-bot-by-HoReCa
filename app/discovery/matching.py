@@ -56,7 +56,7 @@ def representative(group: list[Place]) -> Place:
 def group_places(places: Iterable[Place]) -> list[list[Place]]:
     # Resolve fully addressed branches before ambiguous records with a shared phone.
     ordered = sorted(places, key=lambda p: (bool(p.address and p.name),
-                                           bool(p.city), bool(p.phone)), reverse=True)
+                                           bool(p.city), bool(p.phone), p.source_type, p.id, p.name, p.address, p.phone, p.published_at, p.excerpt), reverse=True)
     groups: list[list[Place]] = []
     for place in ordered:
         exact = [g for g in groups if any(same_card(place, p) for p in g)]

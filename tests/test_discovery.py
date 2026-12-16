@@ -115,3 +115,35 @@ class StorageTests(unittest.TestCase):
         other = Place("article", "Cafe 12", "Main 12", source_type="NEWS")
         self.assertEqual(list(store.prepare([[other]], 1)), [])
         self.assertEqual(self.db.execute("SELECT count(*) FROM organizations").fetchone()[0], 50)
+
+
+    def test_change_rechecks_same_uuid_with_all_versions(self):
+        store = PostgresLeads(self.db, demo=False)
+        old = replace(self.report.place, phone="111")
+        fresh = replace(old, id="post", source_type="TELEGRAM", phone="222",
+                        published_at="2026-12-01", excerpt="Новый телефон 222")
+        [(org, _)] = store.prepare([[old]], 1)
+        self.assertTrue(store.finish(org, replace(self.report, place=old)))
+        [(updated, candidate)] = store.prepare([[fresh]], 1)
+        self.assertEqual(updated, org)
+        self.assertEqual({v["source_type"] for v in candidate.versions},
+                         {"DGIS", "TELEGRAM", "PREVIOUS"})
+        self.assertTrue(store.finish(org, replace(self.report, place=fresh)))
+        self.assertEqual(self.db.execute("SELECT id,phone FROM organizations").fetchall(), [(org, "222")])
+        self.assertFalse(list(store.prepare([[old, fresh]], 1)))
+
+    def test_incomplete_identity_is_not_an_organization(self):
+        store = PostgresLeads(self.db, demo=False)
+        self.assertFalse(list(store.prepare([[Place("post", "Север", source_type="TELEGRAM")]], 1)))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM organizations").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT processing_status FROM incoming_candidates").fetchone()[0],
+                         "INCOMPLETE")
+
+    def test_stale_worker_cannot_overwrite_new_claim(self):
+        store = PostgresLeads(self.db, demo=False)
+        other = PostgresLeads(self.db, demo=False)
+        [(org, _)] = store.prepare([[self.report.place]], 1)
+        [(new_id, _)] = other.prepare([[replace(self.report.place, phone="333")]], 1)
+        self.assertEqual(org, new_id)
+        self.assertFalse(store.finish(org, self.report))
+        self.assertTrue(other.finish(org, self.report))

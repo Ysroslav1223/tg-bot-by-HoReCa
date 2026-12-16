@@ -17,15 +17,29 @@ from .discovery.storage import PostgresLeads, serialize
 
 def run(args, db):
     today = date.today()
+    failures = []
     if args.demo:
         places = demo_places()
         research = demo_report
     else:
         from .discovery.research import build_graph
 
-        places = candidates(args.city_id, args.query, args.pages, cutoff(today),
-                            os.environ["DGIS_API_KEY"])
-        research = build_graph(os.getenv("AGENT_MODEL") or "gpt-4.1-mini")
+        from langchain.chat_models import init_chat_model
+
+        model = init_chat_model(os.getenv("AGENT_MODEL") or "gpt-4.1-mini",
+                                model_provider="openai", timeout=60, max_retries=1)
+        if args.city:
+            from .discovery.collect import collect, discovery_tools
+
+            tools = discovery_tools(model, args.city_id, args.city, args.pages, cutoff(today))
+            task = (f"Вызови инструмент для поиска открывшихся заведений. Город {args.city}, "
+                    f"категория {args.query}, даты с {cutoff(today)} по {today}.")
+            batch = collect(model, tools, task)
+            places, failures = batch["venues"], batch["failures"]
+        else:
+            places = candidates(args.city_id, args.query, args.pages, cutoff(today),
+                                os.environ["DGIS_API_KEY"])
+        research = build_graph(model)
 
     discovery = Discovery(PostgresLeads(db, demo=args.demo), research, today)
     count = 0
@@ -37,7 +51,7 @@ def run(args, db):
             count += 1
     print(f"Проверено: {discovery.checked}, новых: {count}, ошибок: {discovery.errors}",
           file=sys.stderr)
-    return int(discovery.errors > 0)
+    return int(bool(discovery.errors or failures))
 
 
 def main():
@@ -46,6 +60,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--demo", action="store_true")
     mode.add_argument("--city-id", help="ID города в 2ГИС")
+    parser.add_argument("--city", help="Название города для поиска по трём источникам")
     parser.add_argument("--query", default="кафе")
     parser.add_argument("--limit", type=int, default=3)
     parser.add_argument("--pages", type=int, default=3)
