@@ -26,15 +26,15 @@ async def save(db: AsyncConnection, user_id: int, choices: set[Category]):
 
 
 async def daily(db: AsyncConnection, choices: set[Category], today: date):
-    exists = await db.execute("SELECT to_regclass('horeca_leads')")
+    exists = await db.execute("SELECT to_regclass('organizations')")
     if not (await exists.fetchone())[0]:
         return []
     rows = await db.execute("""
-        SELECT payload FROM horeca_leads
-        WHERE NOT demo AND (created_at AT TIME ZONE 'Europe/Moscow')::date = %s
+        SELECT payload FROM organizations
+        WHERE NOT demo AND status='VERIFIED' AND (last_verified_at AT TIME ZONE 'Europe/Moscow')::date = %s
           AND payload #>> '{finding,category}' = ANY(%s)
           AND (payload #>> '{finding,opened}')::date BETWEEN %s AND %s
           AND payload #>> '{finding,new_location}' = 'true'
-        ORDER BY created_at DESC, place_id
+        ORDER BY last_verified_at DESC, id
     """, (today, [item.value for item in choices], cutoff(today), today))
     return [row[0] for row in await rows.fetchall()]

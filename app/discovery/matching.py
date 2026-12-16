@@ -35,6 +35,8 @@ def same_card(left: Place, right: Place) -> bool:
 def matches(left: Place, right: Place) -> bool:
     if same_card(left, right):
         return True
+    if left.city_id and right.city_id and left.city_id != right.city_id:
+        return False
     first = identity(left)
     second = identity(right)
     for index in (0, 1, 3):
@@ -48,7 +50,7 @@ def representative(group: list[Place]) -> Place:
         return next((getattr(p, field) for p in group if getattr(p, field)), "")
 
     return replace(group[0], name=first("name"), address=first("address"),
-                   phone=first("phone"), city=first("city"))
+                   phone=first("phone"), city=first("city"), city_id=first("city_id"))
 
 
 def group_places(places: Iterable[Place]) -> list[list[Place]]:

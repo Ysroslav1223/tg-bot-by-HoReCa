@@ -37,10 +37,10 @@ class Filters(unittest.TestCase):
             async with db.transaction(force_rollback=True):
                 await db.execute("CREATE SCHEMA filter_test")
                 await db.execute("SET LOCAL search_path TO filter_test")
-                await db.execute("""CREATE TABLE horeca_leads (
-                    place_id text, demo boolean, created_at timestamptz, payload jsonb)""")
+                await db.execute("""CREATE TABLE organizations (
+                    id text, demo boolean, last_verified_at timestamptz, status text DEFAULT 'VERIFIED', payload jsonb)""")
                 await db.execute("""
-                    INSERT INTO horeca_leads
+                    INSERT INTO organizations (id,demo,last_verified_at,payload)
                     SELECT category, false, '2026-12-16 10:00+03',
                            jsonb_build_object('finding', jsonb_build_object(
                                'opened', opened, 'category', category, 'new_location', true))

@@ -22,7 +22,10 @@ def candidates(city_id: str, query: str, pages: int, since: date, api_key: str) 
             raise RuntimeError(f"2ГИС API {data['meta']['code']}")
         items = data["result"].get("items", [])
         for item in items:
-            if item.get("address_name"):
-                yield Place(str(item["id"]), item["name"], item["address_name"])
+            if item.get("name"):
+                phones = (contact.get("value") for group in item.get("contact_groups", [])
+                          for contact in group.get("contacts", []) if contact.get("type") == "phone")
+                yield Place(str(item["id"]), item["name"], item.get("address_name") or "",
+                            phone=next(phones, "") or "", city_id=city_id)
         if len(items) < 10:
             break

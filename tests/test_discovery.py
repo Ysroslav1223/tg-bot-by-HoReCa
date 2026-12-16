@@ -3,12 +3,13 @@ import unittest
 from dataclasses import replace
 from datetime import date
 from unittest.mock import Mock
+from uuid import uuid4
 
 import psycopg
 
 from app.discovery.domain import Finding, Place, Report
 from app.discovery.service import Discovery, ResearchError
-from app.discovery.storage import PostgresLeads
+from app.discovery.storage import PostgresLeads, serialize
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -31,30 +32,86 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_failed_card_does_not_block_next_or_duplicate_existing_lead(self):
         store = Mock()
-        store.contains.side_effect = [False, False, True]
-        store.insert.return_value = True
+        failed, saved = uuid4(), uuid4()
+        other = Place("2", "Another", "Main 2")
+        store.prepare.return_value = [(failed, other), (saved, self.place)]
         error = ResearchError("provider unavailable")
         research = Mock(side_effect=[error, self.report])
         discovery = Discovery(store, research, self.today)
-        places = [replace(self.place, id="2"), self.place, self.place]
-        self.assertEqual(list(discovery.run(places, 3)), [error, self.report])
-        retry = Discovery(store, research, self.today)
-        self.assertEqual(list(retry.run([self.place], 3)), [])
-        self.assertEqual(research.call_count, 2)
-        store.insert.assert_called_once_with(self.report)
+        results = list(discovery.run([other, self.place, self.place], 3))
+        self.assertEqual(results, [error, self.report])
+        store.prepare.assert_called_once_with([[other], [self.place, self.place]], 3)
+        store.finish.assert_any_call(failed, None)
+        store.finish.assert_called_with(saved, self.report)
 
-    @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "requires TEST_DATABASE_URL")
-    def test_postgres_deduplication_and_demo_isolation(self):
-        with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as db:
-            with db.transaction(force_rollback=True):
-                db.execute("CREATE SCHEMA discovery_test")
-                db.execute("SET LOCAL search_path TO discovery_test")
-                live = PostgresLeads(db, demo=False)
-                demo = PostgresLeads(db, demo=True)
-                self.assertTrue(live.insert(self.report))
-                self.assertTrue(live.contains(self.place.id))
-                self.assertFalse(live.insert(self.report))
-                self.assertFalse(demo.contains(self.place.id))
-                self.assertTrue(demo.insert(self.report))
-                row = db.execute("SELECT payload FROM horeca_leads WHERE NOT demo").fetchone()
-                self.assertEqual(row[0]["finding"]["opened"], "2024-02-29")
+
+@unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "requires TEST_DATABASE_URL")
+class StorageTests(unittest.TestCase):
+    def setUp(self):
+        self.db = psycopg.connect(os.environ["TEST_DATABASE_URL"])
+        self.addCleanup(self.db.close)
+        self.db.execute("CREATE SCHEMA discovery_test")
+        self.db.execute("SET LOCAL search_path TO discovery_test")
+        self.report = DiscoveryTests.report
+
+    def test_batch_and_persistent_identity(self):
+        store = PostgresLeads(self.db, demo=False)
+        place = self.report.place
+        news = replace(place, id="42", source_type="NEWS")
+        telegram = replace(place, id="post", source_type="TELEGRAM")
+        research = Mock(return_value=self.report)
+        discovery = Discovery(store, research, DiscoveryTests.today)
+        self.assertEqual(list(discovery.run([place, news, telegram], 1)), [self.report])
+        self.assertEqual(list(discovery.run([replace(news, id="43")], 1)), [])
+        research.assert_called_once()
+        self.assertEqual(self.db.execute("SELECT count(*) FROM incoming_candidates").fetchone()[0], 4)
+        counts = self.db.execute("""
+            SELECT count(*), count(DISTINCT organization_id) FROM organization_sources
+            WHERE external_id IS NOT NULL
+        """).fetchone()
+        self.assertEqual(counts, (4, 1))
+        with self.assertRaises(psycopg.errors.RaiseException), self.db.transaction():
+            self.db.execute("UPDATE organizations SET id=gen_random_uuid()")
+        demo = PostgresLeads(self.db, demo=True)
+        self.assertEqual(len(list(demo.prepare([[place]], 1))), 1)
+
+    def test_legacy_migration(self):
+        self.db.execute("CREATE TABLE horeca_leads (demo bool, place_id text, payload jsonb, created_at timestamptz)")
+        self.db.execute("INSERT INTO horeca_leads VALUES (false,'1',%s::jsonb,now())",
+                        (serialize(self.report),))
+        for _ in range(2):
+            store = PostgresLeads(self.db, demo=False)
+            self.assertEqual(list(store.prepare([[self.report.place]], 1)), [])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM organizations").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM horeca_leads_backup").fetchone()[0], 1)
+
+    def test_ambiguous_branch_and_retry(self):
+        store = PostgresLeads(self.db, demo=False)
+        first = Place("a", "Coffee", "Street 1", "123")
+        second = replace(first, id="b", address="Street 2")
+        partial = replace(first, id="c", address="")
+        jobs = list(store.prepare([[first], [second], [partial]], 1))
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(self.db.execute("""
+            SELECT processing_status FROM incoming_candidates WHERE external_id='c'
+        """).fetchone()[0], "CONFLICT")
+        store.finish(jobs[0][0], None)
+        self.assertEqual(len(list(store.prepare([[first], [second]], 2))), 2)
+
+
+    def test_full_batch_before_research_and_cross_source_repeat(self):
+        store = PostgresLeads(self.db, demo=False)
+        places = [Place(str(i), f"Cafe {i}", f"Main {i}", source_type=source)
+                  for source in ("DGIS", "TELEGRAM", "NEWS") for i in range(50)]
+
+        def research(place):
+            total = self.db.execute("SELECT count(*) FROM incoming_candidates").fetchone()[0]
+            self.assertEqual(total, 150)
+            return replace(self.report, place=place)
+
+        discovery = Discovery(store, research, DiscoveryTests.today)
+        self.assertEqual(len(list(discovery.run(places, 50))), 50)
+        self.assertEqual(discovery.checked, 50)
+        other = Place("article", "Cafe 12", "Main 12", source_type="NEWS")
+        self.assertEqual(list(store.prepare([[other]], 1)), [])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM organizations").fetchone()[0], 50)

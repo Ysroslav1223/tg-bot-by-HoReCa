@@ -21,6 +21,7 @@ class Place:
     source_type: str = "DGIS"
     source_name: str = ""
     source_url: str = ""
+    city_id: str = ""
 
 
 @dataclass(frozen=True)
