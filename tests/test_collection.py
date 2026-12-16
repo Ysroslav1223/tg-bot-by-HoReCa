@@ -54,6 +54,7 @@ class CollectionTests(unittest.TestCase):
         model = Mock()
         model.bind_tools.return_value.invoke.return_value = AIMessage(content="Два сообщения")
         facts = ReconciledFinding(
+            opening_month=None,
             category="Кафе", independent=True, unresolved_conflict=False,
             opened=date.today(), opening_sources=urls, new_location=True,
             manager=None, role=None, business_contact=None, confirmed_name="Север",
@@ -79,6 +80,7 @@ class CollectionTests(unittest.TestCase):
         urls = ["https://first.example/news", "https://second.example/news"]
         model = Mock()
         facts = ReconciledFinding(
+            opening_month=None,
             category="Кафе", independent=True, unresolved_conflict=False,
             opened=date(2025, 1, 1), opening_sources=urls, new_location=True,
             manager=None, role=None, business_contact=None, confirmed_name="Север",

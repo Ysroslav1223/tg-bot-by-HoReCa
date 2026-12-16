@@ -5,15 +5,17 @@ from datetime import date
 from typing import TypedDict
 from urllib.parse import urlsplit
 
+import httpx
+
 from langchain_core.exceptions import OutputParserException
 from langgraph.graph import END, START, StateGraph
 from openai import OpenAIError
 from pydantic import BaseModel
 
-from .domain import Category, Finding, Place, Report, ReviewOutcome, cutoff
+from .domain import Category, Finding, Place, Report, ReviewOutcome, cutoff, first_full_month
 from .web_search import Budget, LimitReached, WebProviderError, public_url, web_search
 from .service import IncompleteResearch, ResearchError
-from .matching import identity
+from .matching import identity, matches
 
 
 class ExtractedFinding(BaseModel):
@@ -29,6 +31,7 @@ class ExtractedFinding(BaseModel):
 
 
 class ReconciledFinding(ExtractedFinding):
+    opening_month: str | None
     confirmed_name: str | None
     confirmed_address: str | None
     confirmed_phone: str | None
@@ -63,7 +66,7 @@ RESEARCH = (
     "Ищи официальный сайт с датой и независимый обзор действующей точки по адресу. "
     "Сопоставь версии с учётом авторства и времени публикации, найди первоисточник "
     "расхождений и два независимых подтверждения. Для каждой точки укажи на одной "
-    "строке название, адрес, категорию и фактическую дату открытия в формате YYYY-MM-DD. "
+    "строке название, адрес, категорию и фактическую дату или месяц открытия. Ищи независимый источник о работе точки. "
     "Сохрани формулировку события (открылся, начал работу) и указание на источник. "
     "Отделяй дату публикации, планы, смену меню, ремонт и переезд от первого открытия. "
     "Не достраивай неполные даты. Ищи также руководителя и публичный деловой контакт."
@@ -81,10 +84,14 @@ EXTRACT = (
     "Сверь город, филиал, название, адрес, дату и категорию. Перенеси факты дословно. "
     "При неоднозначности или несовместимых сведениях ставь unresolved_conflict=true. "
     "Не считай дату публикации, анонсы, ремонт, переезд или ребрендинг первым открытием. "
-    "opened — точная дата состоявшегося открытия, иначе null. new_location — первое "
+    "opened — точная дата состоявшегося открытия, иначе null. opening_month — YYYY-MM "
+    "при явно указанном месяце и годе. День не додумывай. "
+    "Один источник подтверждает дату или месяц, другой (operating_source) подтверждает "
+    "работу той же точки. Карта может подтверждать адрес и работу, но не месяц без явной даты. "
+    "new_location — первое "
     "открытие этой точки. Кофейня относится к кафе, гостиница к отелям. Не выводи "
     "категорию из запроса. opening_sources — только URL документов, где прямо "
-    "подтверждены открытие, адрес и дата. independent=true только для разных авторов "
+    "подтверждены открытие, адрес и дата или месяц. independent=true только для разных авторов "
     "и первоисточников, исключи перепечатки. Можно подтвердить дату по официальному "
     "сайту (official_opening_source), если независимый operating_source описывает "
     "ту же точку. Для даты на официальном сайте используй отдельно переданный текст "
@@ -113,6 +120,12 @@ def contains_all(text, *values):
 
 
 def dated(text, opened):
+    if isinstance(opened, str):
+        year, month = opened.split("-")
+        names = ("январ февра март апрел ма[йея] июн июл август сентябр октябр ноябр декабр").split()
+        stem = names[int(month) - 1]
+        return bool(re.search(rf"\b{stem}[а-я]*\s+{year}\b|\b{year}-{month}\b", text.casefold()))
+
     months = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
     variants = [opened.isoformat(), opened.strftime("%d.%m.%Y"),
                 f"{opened.day} {months[opened.month-1]} {opened.year}"]
@@ -140,7 +153,7 @@ def supported_contact(facts, text):
 
 def official_page_has_date(facts, page):
     return contains_all(page, facts.confirmed_name, facts.confirmed_address) and any(
-        dated(line, facts.opened)
+        dated(line, facts.opened or facts.opening_month)
         and re.search(r"открытие|открыл|начал[аи]? работу", line.casefold())
         and not re.search(r"планиру|откроется|состоится|анонс|предстоя", line.casefold())
         for line in page.splitlines()
@@ -148,15 +161,27 @@ def official_page_has_date(facts, page):
 
 
 def supports_operation(facts, text):
-    return (contains_all(text, facts.confirmed_name, facts.confirmed_address)
-            and bool(re.search(r"работает|подают|предлагают|принимает гостей", text.casefold())))
+    if not contains_all(text, facts.confirmed_name, facts.confirmed_address):
+        return False
+    return any(
+        re.search(r"работает|подают|предлагают|принимает гостей|действующая карточка 2гис|\bменю\b", line)
+        and not re.search(r"не работает|планиру|откроется|скоро открытие|закрыто навсегда", line)
+        for line in text.casefold().splitlines()
+    )
 
 
 def verify(facts, docs, today, pages=None, *, include_expired=False):
-    if not (facts.new_location and facts.opened and facts.opened <= today):
+    opened = facts.opened or facts.opening_month
+    if not facts.new_location or not opened:
         return []
-    if not include_expired and facts.opened < cutoff(today):
-        return []
+    if facts.opened:
+        if facts.opened > today or (not include_expired and facts.opened < cutoff(today)):
+            return []
+    else:
+        if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", opened):
+            return []
+        if opened > today.strftime("%Y-%m") or (not include_expired and opened < first_full_month(today)):
+            return []
     evidence = {}
     for url, text in docs.items():
         for line in text.splitlines():
@@ -168,11 +193,21 @@ def verify(facts, docs, today, pages=None, *, include_expired=False):
                          line.casefold()):
                 continue
             dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", line)
-            if any(day != facts.opened.isoformat() for day in dates):
+            if any(day != facts.opened.isoformat() if facts.opened else day[:7] != opened for day in dates):
                 return []
-            if dated(line, facts.opened):
+            if dated(line, opened):
                 evidence.setdefault(normalized(line), url)
     sources = confirmed_sources(facts, list(evidence.values()))
+    if not sources and facts.operating_source:
+        operating = facts.operating_source
+        if supports_operation(facts, docs.get(operating, "")):
+            for url in sorted(set(evidence.values()).intersection(facts.opening_sources)):
+                if url == operating or (pages is not None and url == facts.official_opening_source):
+                    continue
+                pair = facts.model_copy(update={"opening_sources": [url, operating]})
+                sources = confirmed_sources(pair, [url, operating])
+                if sources:
+                    break
     if not sources:
         official = facts.official_opening_source
         operating = facts.operating_source
@@ -197,7 +232,7 @@ def verify(facts, docs, today, pages=None, *, include_expired=False):
 def failure_reason(facts, pages, docs):
     if facts.unresolved_conflict:
         return "Не удалось разрешить противоречия в источниках."
-    if not facts.opened or not facts.new_location:
+    if not (facts.opened or facts.opening_month) or not facts.new_location:
         return "Не подтверждена дата фактического открытия."
     if not facts.category:
         return "Не определена категория заведения."
@@ -212,7 +247,7 @@ def failure_reason(facts, pages, docs):
     return "Не удалось подтвердить открытие двумя независимыми источниками."
 
 
-def build_graph(model, budget=None, today=None, search=web_search, fetch=None, *, diagnostics=False):
+def build_graph(model, budget=None, today=None, search=web_search, fetch=None, *, diagnostics=False, maps_lookup=None):
     today = today or date.today()
     budget = budget or Budget()
     extractor = model.with_structured_output(ReconciledFinding, strict=True)
@@ -224,6 +259,20 @@ def build_graph(model, budget=None, today=None, search=web_search, fetch=None, *
             url = v.get("source_url")
             if url and public_url(url) and v.get("excerpt"):
                 docs[url] = v["excerpt"][:1500]
+        records = [place, *place["versions"]]
+        point = Place(**place)
+        mapped = [v for v in records if v.get("source_type") == "DGIS" and
+                  v.get("id", "").isdigit() and v.get("address")]
+        if not mapped and maps_lookup and point.name and point.address:
+            try:
+                mapped = [asdict(card) for card in maps_lookup(point)
+                          if card.id.isdigit() and matches(card, point) and card.address]
+            except (httpx.HTTPError, RuntimeError) as exc:
+                raise ResearchError(f"Дополнительный поиск 2ГИС: {type(exc).__name__}",
+                                    status="API_ERROR") from exc
+        for card in mapped:
+            url = f"https://2gis.ru/firm/{card['id']}"
+            docs[url] = f"{card['name'].split(',')[0]}, {card['address']}. Действующая карточка 2ГИС."
         data = json.dumps(place, ensure_ascii=False)
         query = f"{place['city']} {place['name']} {place['address']} дата открытия"
         results = search(model, budget, RESEARCH + f" Сегодня {today}.", data, query=query)
@@ -292,13 +341,21 @@ def build_graph(model, budget=None, today=None, search=web_search, fetch=None, *
             reason = state.get("reason") or "Найдено меньше двух источников о точке."
             return IncompleteResearch(reason) if diagnostics else None
         facts = state["finding"]
-        if facts.opened < cutoff(today):
+        if facts.opened and facts.opened < cutoff(today):
             return ReviewOutcome.REJECTED
+        if not facts.opened and facts.opening_month < first_full_month(today):
+            if facts.opening_month < cutoff(today).strftime("%Y-%m"):
+                return ReviewOutcome.REJECTED
+            return IncompleteResearch("Месяц пересекает границу полугодия. Требуется точный день.") if diagnostics else None
         finding = Finding(**facts.model_dump(include=set(Finding.__annotations__)))
         confirmed = replace(place, versions=(), category=facts.category, name=facts.confirmed_name,
                             address=facts.confirmed_address, phone=facts.confirmed_phone or "")
-        evidence = json.dumps({"opening": state["sources"][:2], "contact": facts.contact_source,
-                               "opened": facts.opened.isoformat()}, ensure_ascii=False)
+        date_sources = [url for url in state["sources"][:2]
+                        if url in facts.opening_sources or url == facts.official_opening_source]
+        evidence = json.dumps({"opening": date_sources, "contact": facts.contact_source,
+                               "opened": facts.opened.isoformat() if facts.opened else None,
+                               "opening_month": facts.opening_month,
+                               "operating_source": facts.operating_source}, ensure_ascii=False)
         return Report(confirmed, evidence, state["sources"], finding)
 
     return investigate

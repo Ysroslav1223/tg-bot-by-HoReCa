@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
 
-from app.discovery.domain import Category, cutoff
+from app.discovery.domain import Category, cutoff, first_full_month
 
 
 def local_now():
@@ -75,7 +75,7 @@ async def daily(db, choices, today: date, user_id=None, since=None):
                           WHERE d.user_id=%s AND d.organization_id=o.id)
     '''
     params = [local_now().tzinfo.key, since or today, today, [item.value for item in choices],
-              cutoff(today).isoformat(), today.isoformat()]
+              cutoff(today).isoformat(), today.isoformat(), first_full_month(today), today.strftime("%Y-%m")]
     if user_id is not None:
         params.append(user_id)
     rows = await db.execute("""
@@ -84,7 +84,9 @@ async def daily(db, choices, today: date, user_id=None, since=None):
           AND (last_verified_at AT TIME ZONE %s)::date BETWEEN %s AND %s
           AND category = ANY(%s)
           AND category = payload #>> '{finding,category}'
-          AND payload #>> '{finding,opened}' BETWEEN %s AND %s
+          AND (payload #>> '{finding,opened}' BETWEEN %s AND %s
+               OR (payload #>> '{finding,opened}' IS NULL
+                   AND payload #>> '{finding,opening_month}' BETWEEN %s AND %s))
           AND payload #>> '{finding,new_location}' = 'true'
     """ + exclusion + " ORDER BY last_verified_at DESC, id", params)
     records = await rows.fetchall()

@@ -41,6 +41,7 @@ class Finding:
     role: str | None
     business_contact: str | None
     category: Category | None = None
+    opening_month: str | None = None
 
 
 @dataclass(frozen=True)
@@ -51,12 +52,24 @@ class Report:
     finding: Finding
 
     def qualifies(self, today: date) -> bool:
-        opened = self.finding.opened
-        return bool(self.sources and self.finding.new_location and opened
-                    and cutoff(today) <= opened <= today)
+        if not self.sources or not self.finding.new_location:
+            return False
+        if self.finding.opened:
+            return cutoff(today) <= self.finding.opened <= today
+        month = self.finding.opening_month
+        return bool(month and first_full_month(today) <= month <= today.strftime("%Y-%m"))
 
 
 def cutoff(today: date) -> date:
     year = today.year - int(today.month <= 6)
     month = (today.month - 7) % 12 + 1
     return date(year, month, min(today.day, calendar.monthrange(year, month)[1]))
+
+
+def first_full_month(today: date) -> str:
+    start = cutoff(today)
+    if start.day > 1:
+        year = start.year + (start.month == 12)
+        month = start.month % 12 + 1
+        start = date(year, month, 1)
+    return start.strftime("%Y-%m")

@@ -16,13 +16,18 @@ def format_card(report: dict) -> str:
     place, info = report["place"], report["finding"]
     if not isinstance(place["name"], str) or not place["name"].strip():
         raise ValueError("Нет названия")
-    opened = date.fromisoformat(info["opened"])
+    if info.get("opened"):
+        opening = date.fromisoformat(info["opened"]).strftime("%d.%m.%Y")
+    else:
+        year, month = info["opening_month"].split("-")
+        months = "январь февраль март апрель май июнь июль август сентябрь октябрь ноябрь декабрь".split()
+        opening = f"{months[int(month) - 1]} {year}"
 
     def clean(text):
         return escape(str(text)[:300])
 
     lines = [f"<b>{clean(place['name'])}</b> · {clean(info['category'])}",
-             f"Открытие · {opened:%d.%m.%Y}"]
+             f"Открытие · {opening}"]
     for label, value in [("Адрес", place.get("address")), ("Телефон", place.get("phone")),
                          ("Руководитель", info.get("manager")), ("Должность", info.get("role")),
                          ("Деловой контакт", info.get("business_contact"))]:

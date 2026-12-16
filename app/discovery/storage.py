@@ -36,8 +36,9 @@ def save_payload(db, organization_id, payload, timestamp=None):
     db.execute("""
         INSERT INTO verification_results
             (organization_id, field_name, selected_value, status, explanation, source_ids, verified_at)
-        VALUES (%s,'opening_date',%s,'CONFIRMED',%s,%s,coalesce(%s,now()))
-    """, (organization_id, Jsonb(info["opened"]), payload.get("evidence", ""), source_ids, timestamp))
+        VALUES (%s,%s,%s,'CONFIRMED',%s,%s,coalesce(%s,now()))
+    """, (organization_id, "opening_date" if info["opened"] else "opening_month",
+          Jsonb(info["opened"] or info.get("opening_month")), payload.get("evidence", ""), source_ids, timestamp))
     if info.get("manager") and info.get("role"):
         # The report does not yet attribute a contact to an individual URL.
         db.execute("""

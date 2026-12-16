@@ -51,7 +51,14 @@ def run(args, db, provider=None):
         if capacity == 0:
             return 1
         limit = min(args.limit, capacity)
-        research = build_graph(model, budget, today, search, fetch, diagnostics=True)
+        from .discovery.maps import candidates
+
+        def maps_lookup(place):
+            query = f"{place.name} {place.address}"
+            return candidates(args.city_id, query, 1, None, os.environ["DGIS_API_KEY"])
+
+        research = build_graph(model, budget, today, search, fetch,
+                               diagnostics=True, maps_lookup=maps_lookup)
 
     discovery = Discovery(PostgresLeads(db, demo=args.demo), research, today, diagnostics=not args.demo)
     count = 0
@@ -78,7 +85,7 @@ def show_diagnostics(db):
         FROM organizations o
         LEFT JOIN LATERAL (
             SELECT v.status,v.explanation FROM verification_results v
-            WHERE v.organization_id=o.id AND v.field_name IN ('discovery','opening_date')
+            WHERE v.organization_id=o.id AND v.field_name IN ('discovery','opening_date','opening_month')
             ORDER BY v.verified_at DESC,v.id DESC LIMIT 1
         ) d ON true
         WHERE NOT o.demo
