@@ -2,7 +2,7 @@ from datetime import date
 
 from psycopg import AsyncConnection
 
-from app.discovery.domain import Category, cutoff
+from app.discovery.domain import Category, cutoff, month_in_window
 
 
 async def selected(db: AsyncConnection, user_id: int) -> set[Category]:
@@ -30,12 +30,31 @@ async def daily(db: AsyncConnection, choices: set[Category], today: date):
     if not (await exists.fetchone())[0]:
         return []
     rows = await db.execute("""
-        SELECT payload FROM organizations
-        WHERE NOT demo AND status='VERIFIED' AND (last_verified_at AT TIME ZONE 'Europe/Moscow')::date = %s
+        SELECT payload, status FROM organizations
+        WHERE NOT demo AND status IN ('VERIFIED','PROBABLE') AND (last_verified_at AT TIME ZONE 'Europe/Moscow')::date = %s
           AND category = ANY(%s)
           AND category = payload #>> '{finding,category}'
-          AND (payload #>> '{finding,opened}')::date BETWEEN %s AND %s
+          AND ((payload #>> '{finding,opened}')::date BETWEEN %s AND %s
+               OR (status='PROBABLE' AND payload #>> '{finding,opened}' IS NULL))
           AND payload #>> '{finding,new_location}' = 'true'
-        ORDER BY last_verified_at DESC, id
+        ORDER BY (status='VERIFIED') DESC, last_verified_at DESC, id
     """, (today, [item.value for item in choices], cutoff(today), today))
-    return [row[0] for row in await rows.fetchall()]
+    reports = []
+    for payload, status in await rows.fetchall():
+        info = payload["finding"]
+        if not info.get("opened") and not month_in_window(info.get("opening_month"), today):
+            continue
+        reports.append(dict(payload, probable=status == "PROBABLE"))
+    return reports
+
+
+async def candidates(db, offset):
+    exists = await db.execute("SELECT to_regclass('organizations')")
+    if not (await exists.fetchone())[0]:
+        return []
+    rows = await db.execute("""
+        SELECT name, address, status, count(*) OVER () FROM organizations
+        WHERE NOT demo AND status IN ('NEW','RESEARCHING','INCOMPLETE','CONFLICT')
+        ORDER BY created_at DESC, id LIMIT 6 OFFSET %s
+    """, (offset,))
+    return await rows.fetchall()

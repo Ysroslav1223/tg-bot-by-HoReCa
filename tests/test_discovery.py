@@ -54,6 +54,22 @@ class StorageTests(unittest.TestCase):
         self.db.execute("SET LOCAL search_path TO discovery_test")
         self.report = DiscoveryTests.report
 
+    def test_migrate_and_store_partial_month(self):
+        from app.discovery.domain import Category
+        PostgresLeads(self.db, demo=False)
+        self.db.execute("""ALTER TABLE organizations DROP CONSTRAINT organizations_status_check,
+                         ADD CONSTRAINT organizations_status_check CHECK (status IN
+                         ('NEW','RESEARCHING','INCOMPLETE','CONFLICT','VERIFIED','REJECTED'))""")
+        store = PostgresLeads(self.db, demo=False)
+        [(org, _)] = store.prepare([[self.report.place]], 1)
+        finding = replace(self.report.finding, opened=None, opening_month="2024-06", category=Category.CAFE)
+        self.assertTrue(store.finish(org, replace(self.report, finding=finding, probable=True)))
+        self.assertEqual(self.db.execute("""
+            SELECT o.status, o.opening_date, o.payload #>> '{finding,opening_month}', c.processing_status
+            FROM organizations o JOIN incoming_candidates c ON c.organization_id=o.id
+        """).fetchone(), ("PROBABLE", None, "2024-06", "PROBABLE"))
+        self.assertFalse(list(store.prepare([[self.report.place]], 1)))
+
     def test_candidate_status_tracks_each_attempt_separately(self):
         store = PostgresLeads(self.db, demo=False)
         [(org, _)] = store.prepare([[self.report.place]], 1)

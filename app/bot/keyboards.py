@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
@@ -7,7 +9,12 @@ from app.bot.callbacks import MenuCb
 from app.discovery.domain import Category
 
 
-def main_menu() -> InlineKeyboardMarkup:
+def can_review(user_id: int, chat_type: str) -> bool:
+    allowed = os.getenv("CANDIDATE_VIEWER_IDS", "").split(",")
+    return chat_type == "private" and str(user_id) in {x.strip() for x in allowed if x.strip()}
+
+
+def main_menu(review=False) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
     b.button(text="🔎 По категориям", callback_data=MenuCb(action="find"))
     b.button(text="📋 Сегодняшняя подборка", callback_data=MenuCb(action="today"))
@@ -15,7 +22,19 @@ def main_menu() -> InlineKeyboardMarkup:
     b.button(text="📊 Статистика", callback_data=MenuCb(action="stats"))
     b.button(text="⚙️ Мои категории", callback_data=MenuCb(action="settings"))
     b.button(text="🔔 Рассылка", callback_data=MenuCb(action="broadcast"))
-    b.adjust(1, 1, 2, 2)
+    if review:
+        b.button(text="🔍 Найденные кандидаты", callback_data=MenuCb(action="candidates_0"))
+    b.adjust(1, 1, 2, 2, 1)
+    return b.as_markup()
+
+
+def candidate_page(offset, more):
+    b = InlineKeyboardBuilder()
+    if offset:
+        b.button(text="← Назад", callback_data=MenuCb(action=f"candidates_{max(0, offset-5)}"))
+    if more:
+        b.button(text="Далее →", callback_data=MenuCb(action=f"candidates_{offset+5}"))
+    b.button(text="В меню", callback_data=MenuCb(action="home"))
     return b.as_markup()
 
 

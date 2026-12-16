@@ -10,7 +10,7 @@ from langgraph.graph import END, START, StateGraph
 from openai import OpenAIError
 from pydantic import BaseModel
 
-from .domain import Category, Finding, Place, Report, ReviewOutcome, cutoff
+from .domain import Category, Finding, Place, Report, ReviewOutcome, cutoff, month_in_window
 from .web_search import Budget, LimitReached, WebProviderError, public_url, web_search
 from .service import IncompleteResearch, ResearchError
 from .matching import identity
@@ -29,6 +29,8 @@ class ExtractedFinding(BaseModel):
 
 
 class ReconciledFinding(ExtractedFinding):
+    opening_month: str | None = None
+    media_sources: list[str] | None = None
     confirmed_name: str | None
     confirmed_address: str | None
     confirmed_phone: str | None
@@ -38,6 +40,7 @@ class ReconciledFinding(ExtractedFinding):
 
 
 class State(TypedDict, total=False):
+    probable: bool
     place: dict
     documents: dict[str, str]
     pages: dict[str, str]
@@ -66,7 +69,8 @@ RESEARCH = (
     "строке название, адрес, категорию и фактическую дату открытия в формате YYYY-MM-DD. "
     "Сохрани формулировку события (открылся, начал работу) и указание на источник. "
     "Отделяй дату публикации, планы, смену меню, ремонт и переезд от первого открытия. "
-    "Не достраивай неполные даты. Ищи также руководителя и публичный деловой контакт."
+    "Если известны только месяц и год, приведи их дословно. Не додумывай день. "
+    "Ищи также руководителя и публичный деловой контакт."
 )
 MANAGEMENT = (
     "Найди на официальном сайте или в публичной деловой публикации руководителя именно "
@@ -92,7 +96,12 @@ EXTRACT = (
     "действующий ресторан по тому же адресу. Иначе эти поля null. Неизвестные сведения и спорный телефон "
     "оставь null. manager, role, business_contact и contact_source извлекай из одного "
     "документа, явно связывающего руководителя точки и его публичный рабочий контакт. "
-    "Личные контакты и общие телефоны бронирования не используй."
+    "Личные контакты и общие телефоны бронирования не используй. "
+    "Если известен только месяц открытия, opened=null, opening_month в формате YYYY-MM, иначе "
+    "opening_month=null. Укажи official_opening_source даже без второго подтверждения, только для "
+    "официального сайта заведения. В media_sources перечисли только ссылки на редакционные СМИ "
+    "с сообщением об открытии по этому адресу. Не включай агрегаторы, карты и рекламные подборки. "
+    "В opening_sources также учитывай датированные свидетельства приёма первых гостей именно этой точки."
 )
 
 
@@ -194,6 +203,66 @@ def verify(facts, docs, today, pages=None, *, include_expired=False):
     return sources
 
 
+def probable_sources(facts, docs, today, original, pages=None):
+    if (not facts.new_location or facts.unresolved_conflict or not facts.category
+            or not facts.confirmed_address or not facts.confirmed_name):
+        return []
+    if facts.opened:
+        if not cutoff(today) <= facts.opened <= today:
+            return []
+    elif not month_in_window(facts.opening_month, today):
+        return []
+    else:
+        year, month = facts.opening_month.split("-")
+        stem = "январ феврал март апрел ма июн июл август сентябр октябр ноябр декабр".split()[int(month)-1]
+        period = rf"\b(?:{year}-{month}|{month}\.{year}|{stem}[аеяйь]?\s+{year})\b"
+
+    evidence = {}
+    direct = set()
+    official = facts.official_opening_source
+    for url in dict.fromkeys([official, *(facts.media_sources or []), *facts.opening_sources]):
+        if not url or url not in docs or not public_url(url):
+            continue
+        text = pages.get(url, "") if url == official and pages is not None else docs[url]
+        if not contains_all(text, facts.confirmed_name, facts.confirmed_address):
+            continue
+        for line in text.casefold().splitlines():
+            opening = re.search(r"\b(?:открыл(?:ся|ась|ось|ись|и|а|о)?|открыт[аоы]?|начал[аио]? работу|заработал[аои]?|открытие состоялось)\b", line)
+            if not opening and not re.search(r"\b(?:принял[аои]? первых гостей|впервые распахнул[аои]? двери)\b", line):
+                continue
+            if re.search(r"планиру|откро|анонс|не открыл|не открыт|ремонт|переезд|ребрендинг|вновь|ваканси|предсто|не принял|скоро", line):
+                continue
+            if not contains_all(line, facts.confirmed_name, facts.confirmed_address):
+                continue
+            period_key = facts.opened.isoformat() if facts.opened else facts.opening_month
+            if any(not d.startswith(period_key) for d in re.findall(r"\b\d{4}-\d\d-\d\d\b", line)):
+                return []
+            if facts.opened:
+                if not dated(line, facts.opened):
+                    continue
+            elif not re.search(period, line):
+                continue
+            if opening:
+                direct.add(url)
+            evidence.setdefault(normalized(line), url)
+    if official in direct:
+        return [official]
+    pair = facts.model_copy(update={"opening_sources": list(evidence.values())})
+    sources = confirmed_sources(pair, list(evidence.values()))
+    if sources:
+        return sources
+    for item in [asdict(original), *original.versions]:
+        if item.get("source_type") != "DGIS" or not str(item.get("id") or "").isdigit():
+            continue
+        card = Place(**item)
+        if identity(card)[:2] != identity(Place("", facts.confirmed_name, facts.confirmed_address))[:2]:
+            continue
+        for url in evidence.values():
+            if url in direct and url in (facts.media_sources or []):
+                return [url, f"https://2gis.ru/firm/{card.id}"]
+    return []
+
+
 def failure_reason(facts, pages, docs):
     if facts.unresolved_conflict:
         return "Не удалось разрешить противоречия в источниках."
@@ -256,6 +325,10 @@ def build_graph(model, budget=None, today=None, search=web_search, fetch=None, *
         pages = state["pages"] if fetch else None
         # A past opening must pass the same evidence checks before rejection.
         sources = verify(facts, state["documents"], today, pages, include_expired=True)
+        if not sources:
+            weaker = probable_sources(facts, state["documents"], today, original, pages)
+            if weaker:
+                return {"finding": facts, "sources": weaker, "probable": True}
         reason = ""
         if not sources:
             if facts.opened and not cutoff(today) <= facts.opened <= today:
@@ -269,7 +342,8 @@ def build_graph(model, budget=None, today=None, search=web_search, fetch=None, *
     graph.add_node("management", management)
     graph.add_node("extract", extract)
     graph.add_edge(START, "research")
-    graph.add_conditional_edges("research", lambda s: "management" if len(s["documents"]) >= 2 else END)
+    graph.add_conditional_edges("research", lambda s: "management" if len(s["documents"]) >= 2
+                                else "extract" if s["documents"] else END)
     graph.add_edge("management", "extract")
     graph.add_edge("extract", END)
     workflow = graph.compile()
@@ -292,8 +366,15 @@ def build_graph(model, budget=None, today=None, search=web_search, fetch=None, *
             reason = state.get("reason") or "Найдено меньше двух источников о точке."
             return IncompleteResearch(reason) if diagnostics else None
         facts = state["finding"]
-        if facts.opened < cutoff(today):
+        if facts.opened and facts.opened < cutoff(today):
             return ReviewOutcome.REJECTED
+        if state.get("probable"):
+            finding = Finding(facts.opened, True, None, None, None, facts.category,
+                              None if facts.opened else facts.opening_month)
+            confirmed = replace(place, versions=(), name=facts.confirmed_name,
+                                address=facts.confirmed_address, category=facts.category, phone="")
+            return Report(confirmed, "Частичное подтверждение открытия", state["sources"],
+                          finding, probable=True)
         finding = Finding(**facts.model_dump(include=set(Finding.__annotations__)))
         confirmed = replace(place, versions=(), category=facts.category, name=facts.confirmed_name,
                             address=facts.confirmed_address, phone=facts.confirmed_phone or "")

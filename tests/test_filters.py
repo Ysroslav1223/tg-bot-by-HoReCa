@@ -50,11 +50,19 @@ class Filters(unittest.TestCase):
                          AS samples(category, opened)
                 """)
                 await preferences.selected(db, 1)
+                await db.execute("""
+                    INSERT INTO organizations (id,category,demo,last_verified_at,status,payload)
+                    SELECT month, 'Кафе', false, '2026-12-16 10:00+03', 'PROBABLE',
+                           jsonb_build_object('finding', jsonb_build_object('opened', NULL,
+                               'opening_month', month, 'category', 'Кафе', 'new_location', true))
+                    FROM (VALUES ('2026-06'), ('2026-07'), ('2026-12')) AS sample(month)
+                """)
                 await preferences.save(db, 1, {Category.CAFE})
-                for user, count in [(1, 1), (2, 4)]:
+                for user, count in [(1, 2), (2, 5)]:
                     choices = await preferences.selected(db, user)
                     cards = await preferences.daily(db, choices, date(2026, 12, 16))
                     self.assertEqual(len(cards), count)
+                    self.assertEqual([c["finding"]["opening_month"] for c in cards if c["probable"]], ["2026-07"])
                     self.assertEqual({card["finding"]["category"] for card in cards}, choices)
 
 
