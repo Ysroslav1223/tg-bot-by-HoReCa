@@ -1,0 +1,56 @@
+import asyncio
+import os
+import sys
+import unittest
+from datetime import date
+
+from psycopg import AsyncConnection
+
+from app.bot import preferences
+from app.discovery.domain import Category
+from app.discovery.research import ExtractedFinding, confirmed_sources
+
+
+class Filters(unittest.TestCase):
+    def test_requires_independent_cited_evidence_without_conflicts(self):
+        urls = ["https://one.example/news", "https://two.example/news"]
+        finding = ExtractedFinding(category=Category.CAFE, opening_sources=urls,
+                                   independent=True, unresolved_conflict=False,
+                                   opened=date.today(), new_location=True,
+                                   manager=None, role=None, business_contact=None)
+        self.assertEqual(confirmed_sources(finding, urls), urls)
+        self.assertFalse(confirmed_sources(finding, urls[:1]))
+        finding.independent = False
+        self.assertFalse(confirmed_sources(finding, urls))
+        finding.independent = True
+        finding.unresolved_conflict = True
+        self.assertFalse(confirmed_sources(finding, urls))
+
+    @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "requires TEST_DATABASE_URL")
+    def test_personalized_feed(self):
+        factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
+        with asyncio.Runner(loop_factory=factory) as runner:
+            runner.run(self.check_feed())
+
+    async def check_feed(self):
+        async with await AsyncConnection.connect(os.environ["TEST_DATABASE_URL"]) as db:
+            async with db.transaction(force_rollback=True):
+                await db.execute("CREATE SCHEMA filter_test")
+                await db.execute("SET LOCAL search_path TO filter_test")
+                await db.execute("""CREATE TABLE horeca_leads (
+                    place_id text, demo boolean, created_at timestamptz, payload jsonb)""")
+                await db.execute("""
+                    INSERT INTO horeca_leads
+                    SELECT category, false, '2026-12-16 10:00+03',
+                           jsonb_build_object('finding', jsonb_build_object(
+                               'opened', opened, 'category', category, 'new_location', true))
+                    FROM (VALUES ('Кафе', '2026-12-16'), ('Отели', '2026-06-16'),
+                                 ('Кафе', '2026-12-17'), ('Кафе', '2026-06-15'))
+                         AS samples(category, opened)
+                """)
+                await preferences.selected(db, 1)
+                await preferences.save(db, 1, {Category.CAFE})
+                for user, count in [(1, 1), (2, 2)]:
+                    choices = await preferences.selected(db, user)
+                    cards = await preferences.daily(db, choices, date(2026, 12, 16))
+                    self.assertEqual(len(cards), count)

@@ -1,6 +1,14 @@
 import calendar
 from dataclasses import dataclass
 from datetime import date
+from enum import Enum
+
+
+class Category(str, Enum):
+    RESTAURANT = "Рестораны"
+    CAFE = "Кафе"
+    HOTEL = "Отели"
+    GLAMPING = "Глэмпинги"
 
 
 @dataclass(frozen=True)
@@ -17,6 +25,7 @@ class Finding:
     manager: str | None
     role: str | None
     business_contact: str | None
+    category: Category | None = None
 
 
 @dataclass(frozen=True)

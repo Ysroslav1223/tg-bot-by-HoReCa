@@ -4,6 +4,7 @@ from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from app.bot.callbacks import MenuCb
+from app.discovery.domain import Category
 
 
 def main_menu() -> InlineKeyboardMarkup:
@@ -12,7 +13,19 @@ def main_menu() -> InlineKeyboardMarkup:
     b.button(text="📋 Сегодняшняя подборка", callback_data=MenuCb(action="today"))
     b.button(text="📁 Архив", callback_data=MenuCb(action="archive"))
     b.button(text="📊 Статистика", callback_data=MenuCb(action="stats"))
-    b.button(text="⚙️ Настройки", callback_data=MenuCb(action="settings"))
+    b.button(text="⚙️ Категории", callback_data=MenuCb(action="settings"))
     b.button(text="🔔 Рассылка", callback_data=MenuCb(action="broadcast"))
     b.adjust(1, 1, 2, 2)
     return b.as_markup()
+
+
+
+def categories(choices: set[Category]) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    for category in Category:
+        mark = "✅" if category in choices else "⬜"
+        builder.button(text=f"{mark} {category.value}", callback_data=MenuCb(action=category.name))
+    builder.button(text="Выбрать все", callback_data=MenuCb(action="all"))
+    builder.button(text="Готово", callback_data=MenuCb(action="home"))
+    builder.adjust(2, 2, 1, 1)
+    return builder.as_markup()
