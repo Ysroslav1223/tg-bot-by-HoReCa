@@ -1,0 +1,66 @@
+import re
+from collections.abc import Iterable
+from dataclasses import replace
+
+from .domain import Place
+
+
+def words(value: str) -> str:
+    return " ".join(re.findall(r"[a-zа-я0-9]+", (value or "").lower().replace("ё", "е")))
+
+
+def identity(place: Place):
+    name = words(place.name)
+    name = re.sub(r"\b(ресторан|кафе|кофейня|отель|гостиница|глэмпинг)\b", "", name)
+    name = name.replace(" ", "").translate(str.maketrans(
+        "абвгдезиклмнопрстуфыэ", "abvgdeziklmnoprstufye"))
+    city = words(place.city)
+    address = words((place.address or "").replace("/", " дробь "))
+    address = re.sub(r"^(г|город) ", "", address)
+    if city and address.startswith(city + " "):
+        address = address[len(city) + 1:]
+    address = re.sub(r"\b(улица|ул|дом|д)\b", "", address).replace(" ", "")
+    phone = re.sub(r"\D", "", place.phone or "")
+    if len(phone) == 11 and phone[0] in "78":
+        phone = phone[1:]
+    return name, address, phone, city
+
+
+def same_card(left: Place, right: Place) -> bool:
+    # A post can mention several venues. Only map IDs identify a branch.
+    return bool(left.id and left.source_type in {"DGIS", "YANDEX_MAPS"}
+                and (left.source_type, left.id) == (right.source_type, right.id))
+
+
+def matches(left: Place, right: Place) -> bool:
+    if same_card(left, right):
+        return True
+    first = identity(left)
+    second = identity(right)
+    for index in (0, 1, 3):
+        if first[index] and second[index] and first[index] != second[index]:
+            return False
+    return sum(bool(a and a == b) for a, b in zip(first[:3], second[:3])) >= 2
+
+
+def representative(group: list[Place]) -> Place:
+    def first(field):
+        return next((getattr(p, field) for p in group if getattr(p, field)), "")
+
+    return replace(group[0], name=first("name"), address=first("address"),
+                   phone=first("phone"), city=first("city"))
+
+
+def group_places(places: Iterable[Place]) -> list[list[Place]]:
+    # Resolve fully addressed branches before ambiguous records with a shared phone.
+    ordered = sorted(places, key=lambda p: (bool(p.address and p.name),
+                                           bool(p.city), bool(p.phone)), reverse=True)
+    groups: list[list[Place]] = []
+    for place in ordered:
+        exact = [g for g in groups if any(same_card(place, p) for p in g)]
+        possible = exact or [g for g in groups if matches(place, representative(g))]
+        if len(possible) == 1:
+            possible[0].append(place)
+        else:
+            groups.append([place])
+    return groups

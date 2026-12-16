@@ -14,8 +14,13 @@ class Category(str, Enum):
 @dataclass(frozen=True)
 class Place:
     id: str
-    name: str
-    address: str
+    name: str = ""
+    address: str = ""
+    phone: str = ""
+    city: str = ""
+    source_type: str = "DGIS"
+    source_name: str = ""
+    source_url: str = ""
 
 
 @dataclass(frozen=True)
