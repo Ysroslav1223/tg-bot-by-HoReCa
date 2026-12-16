@@ -1,11 +1,16 @@
-"""Read public channel posts with an authorized Telegram user session."""
+"""Read public channels from web previews or an existing Telethon connection."""
 import asyncio
 import os
-import re
 import sys
 
 from telethon import TelegramClient, errors, functions, types
 from telethon.sessions import StringSession
+
+from .telegram_public import channels, preview_posts
+
+
+def use_previews():
+    return not all(os.getenv(key, "").strip() for key in ("TG_API_ID", "TG_API_HASH", "TG_SESSION"))
 
 
 async def public_posts(query: str, since, limit: int):
@@ -23,10 +28,7 @@ async def public_posts(query: str, since, limit: int):
     try:
         if not await client.is_user_authorized():
             raise ValueError("Telegram session expired")
-        for value in os.getenv("TG_CHANNELS", "").split(","):
-            username = value.strip().lstrip("@")
-            if not re.fullmatch(r"[a-zA-Z0-9_]{5,32}", username):
-                continue
+        for username in channels(os.getenv("TG_CHANNELS", "")):
             try:
                 channel = await client.get_entity("@" + username)
                 if isinstance(channel, types.Channel) and channel.broadcast and channel.username:
@@ -51,5 +53,7 @@ async def public_posts(query: str, since, limit: int):
         await client.disconnect()
 
 
-def collect_posts(query, since, limit):
-    return asyncio.run(public_posts(query, since, min(50, limit)))
+def collect_posts(query, since, pages):
+    if use_previews():
+        return preview_posts(since, pages)
+    return asyncio.run(public_posts(query, since, min(50, pages * 10)))

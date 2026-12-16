@@ -12,7 +12,7 @@ from typing_extensions import TypedDict
 
 from .domain import Category, Place
 from .maps import candidates
-from .telegram import collect_posts
+from .telegram import collect_posts, use_previews
 from .web_search import Budget, public_url, web_search
 
 
@@ -62,6 +62,7 @@ def extract_mentions(model, city, kind, documents, budget):
 
 def discovery_tools(model, city_id, city, pages, since, budget, search=web_search):
     processed_posts = set()
+    preview_cache = None
 
     @tool
     def search_maps(query: str) -> list[Place]:
@@ -72,11 +73,19 @@ def discovery_tools(model, city_id, city, pages, since, budget, search=web_searc
     @tool
     def search_telegram(query: str) -> list[Place]:
         """Проверь заданные каналы и найди публичные посты об открытиях по короткому запросу."""
-        posts = collect_posts(query, since, pages * 10)
+        nonlocal preview_cache
+        # Public previews contain all categories. Only Telethon searches depend on query.
+        if preview_cache is None:
+            posts = collect_posts(query, since, pages)
+            if use_previews():
+                preview_cache = posts
+        else:
+            posts = preview_cache
         venues = []
         urls = [url for url in posts if url not in processed_posts]
-        for start in range(0, len(urls), 15):
-            chunk = {url: posts[url] for url in urls[start:start + 15]}
+        # Up to 4096 characters per post, plus JSON escaping and prompt overhead.
+        for start in range(0, len(urls), 7):
+            chunk = {url: posts[url] for url in urls[start:start + 7]}
             venues.extend(extract_mentions(model, city, "TELEGRAM", chunk, budget))
         processed_posts.update(urls)
         return venues
