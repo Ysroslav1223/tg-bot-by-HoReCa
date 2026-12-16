@@ -30,6 +30,8 @@ def run(args, db, provider=None):
         search = provider.search()
         budget = Budget(args.max_calls, args.max_searches)
         tools = discovery_tools(model, args.city_id, args.city, args.pages, cutoff(today), budget, search)
+        if args.skip_telegram:
+            tools = [source for source in tools if source.name != "search_telegram"]
         batch = collect_categories(model, tools, args.city, cutoff(today), today, args.query, budget)
         places, failures = batch["venues"], batch["failures"]
         for failure in failures:
@@ -75,6 +77,7 @@ def main():
     parser.add_argument("--max-calls", type=int, default=40)
     parser.add_argument("--max-searches", type=int, default=12)
     parser.add_argument("--collect-only", action="store_true", help="Проверить инструменты без БД")
+    parser.add_argument("--skip-telegram", action="store_true", help="Прогон по картам и интернету")
     args = parser.parse_args()
     if min(args.limit, args.pages, args.max_calls, args.max_searches) < 1:
         parser.error("Лимиты должны быть положительными")

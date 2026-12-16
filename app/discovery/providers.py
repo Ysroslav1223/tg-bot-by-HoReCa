@@ -37,6 +37,7 @@ class Provider:
             return ChatOpenAI(
                 api_key=self.key, model=self.model, http_client=http_client,
                 base_url="https://routerai.ru/api/v1", use_responses_api=False,
+                extra_body={"reasoning": {"enabled": False}},
                 max_tokens=3000, timeout=60, max_retries=0,
             )
         return ChatOpenAI(
