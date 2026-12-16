@@ -5,12 +5,17 @@ import httpx
 
 from .domain import Category, Place
 
+_LABELS = {category.value.casefold(): category for category in Category}
+_LABELS.update({"кофейни": Category.CAFE, "гостиницы": Category.HOTEL})
+
 
 def map_category(item: dict) -> Category | None:
-    labels = {"кофейни": Category.CAFE, "гостиницы": Category.HOTEL}
-    labels.update({category.value.casefold(): category for category in Category})
-    categories = {labels[name] for rubric in item.get("rubrics", [])
-                  if (name := rubric.get("name", "").casefold()) in labels}
+    rubrics = item.get("rubrics") or []
+    # Only use unmarked rubrics when the entire response item lacks kind markers.
+    if any(rubric.get("kind") for rubric in rubrics):
+        rubrics = [rubric for rubric in rubrics if rubric.get("kind") == "primary"]
+    categories = {_LABELS.get((rubric.get("name") or "").strip().casefold())
+                  for rubric in rubrics}
     return next(iter(categories)) if len(categories) == 1 else None
 
 
@@ -30,10 +35,11 @@ def candidates(city_id: str, query: str, pages: int, since: date, api_key: str) 
             raise RuntimeError(f"2ГИС API {data['meta']['code']}")
         items = data["result"].get("items", [])
         for item in items:
-            if item.get("name"):
+            category = map_category(item)
+            if item.get("name") and category is not None:
                 phones = (contact.get("value") for group in item.get("contact_groups", [])
                           for contact in group.get("contacts", []) if contact.get("type") == "phone")
                 yield Place(str(item["id"]), item["name"], item.get("address_name") or "",
-                            phone=next(phones, "") or "", city_id=city_id, category=map_category(item))
+                            phone=next(phones, "") or "", city_id=city_id, category=category)
         if len(items) < 10:
             break
