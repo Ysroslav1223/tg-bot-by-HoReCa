@@ -7,7 +7,8 @@ from aiogram.types import Message
 
 from app.bot.callbacks import MenuCb
 from app.bot.handlers.menu import format_card, menu
-from app.bot.keyboards import can_review, main_menu
+from app.bot.keyboards import main_menu
+from app.bot.handlers.start import cmd_start
 from app.discovery.domain import Place, month_in_window
 from app.discovery.research import ReconciledFinding, build_graph, probable_sources
 from app.discovery.service import IncompleteResearch
@@ -71,15 +72,22 @@ class Evidence(unittest.TestCase):
 
 
 class Access(unittest.IsolatedAsyncioTestCase):
-    @patch.dict(os.environ, {"CANDIDATE_VIEWER_IDS": "123, 456"})
-    async def test_private_allowlist_and_callback(self):
-        self.assertTrue(can_review(123, "private"))
-        self.assertFalse(can_review(123, "group"))
-        self.assertFalse(can_review(999, "private"))
+    @patch.dict(os.environ, {"DATABASE_URL": "test"})
+    async def test_private_candidates_without_registration(self):
+        message = Mock(spec=Message, chat=Mock(type="private"), answer=AsyncMock(), edit_text=AsyncMock())
+        await cmd_start(message)
+        self.assertIn("candidates_0", str(message.answer.await_args.kwargs["reply_markup"]))
+        call = Mock(message=message, answer=AsyncMock())
+        with patch("app.bot.handlers.menu.AsyncConnection.connect", return_value=AsyncMock()), \
+                patch("app.bot.preferences.candidates", return_value=[("Север", "Мира 1", "NEW", 1)]):
+            await menu(call, MenuCb(action="candidates_0"))
+        self.assertIn("Север", message.edit_text.await_args.args[0])
+        self.assertIn("не подтверждено", message.edit_text.await_args.args[0])
+
+    async def test_group_callback_is_private_only(self):
         self.assertNotIn("candidates_", str(main_menu()))
         call = Mock(message=Mock(spec=Message), answer=AsyncMock())
-        call.message.chat = Mock(type="private")
-        call.from_user.id = 999
+        call.message.chat = Mock(type="group")
         with patch("app.bot.handlers.menu.AsyncConnection.connect") as connect:
             await menu(call, MenuCb(action="candidates_0"))
             connect.assert_not_called()

@@ -32,7 +32,7 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
         await call.answer("Откройте /menu")
         return
     if action == "home":
-        review = keyboards.can_review(call.from_user.id, message.chat.type)
+        review = message.chat.type == "private"
         await message.edit_text(texts.WELCOME, reply_markup=keyboards.main_menu(review))
         await call.answer()
         return
@@ -43,8 +43,8 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
     category = Category.__members__.get(action[5:]) if action.startswith("show_") else None
     page = action.removeprefix("candidates_")
     reviewing = action.startswith("candidates_") and page.isascii() and page.isdigit() and len(page) <= 8
-    if reviewing and not keyboards.can_review(call.from_user.id, message.chat.type):
-        await call.answer("Нет доступа к кандидатам.", show_alert=True)
+    if reviewing and message.chat.type != "private":
+        await call.answer("Откройте список в личном чате с ботом.", show_alert=True)
         return
     if not reviewing and not category and action not in {"settings", "today", "all", *Category.__members__}:
         await call.answer(texts.stub(action), show_alert=True)
@@ -54,7 +54,6 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
     if not url:
         await call.answer("База данных ещё не настроена.", show_alert=True)
         return
-    user_id = call.from_user.id
     try:
         async with await AsyncConnection.connect(url, connect_timeout=5) as db:
             if reviewing:
@@ -71,6 +70,7 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
                 await message.edit_text("\n\n".join(lines),
                                         reply_markup=keyboards.candidate_page(offset, len(rows) > 5))
                 return
+            user_id = call.from_user.id
             choices = await preferences.selected(db, user_id)
             if category or action == "today":
                 if category:

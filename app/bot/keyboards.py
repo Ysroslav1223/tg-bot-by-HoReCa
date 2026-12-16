@@ -1,17 +1,10 @@
 from __future__ import annotations
 
-import os
-
 from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from app.bot.callbacks import MenuCb
 from app.discovery.domain import Category
-
-
-def can_review(user_id: int, chat_type: str) -> bool:
-    allowed = os.getenv("CANDIDATE_VIEWER_IDS", "").split(",")
-    return chat_type == "private" and str(user_id) in {x.strip() for x in allowed if x.strip()}
 
 
 def main_menu(review=False) -> InlineKeyboardMarkup:
