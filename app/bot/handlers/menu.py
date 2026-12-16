@@ -13,6 +13,18 @@ from app.discovery.domain import Category
 router = Router(name="menu")
 
 
+def candidate_view(rows, offset, category=None):
+    labels = {"NEW": "ожидает проверки", "INCOMPLETE": "мало данных",
+              "RESEARCHING": "на проверке", "CONFLICT": "есть противоречия"}
+    title = category.value if category else "Кандидаты"
+    lines = [f"🔍 {title} · {rows[0][3] if rows else 0}",
+             "⚠️ Открытие пока не подтверждено."]
+    for i, (name, address, status, _) in enumerate(rows[:5], offset + 1):
+        lines.append(f"{i}. {escape(name[:100])} · {labels[status]}\n"
+                     f"{escape((address or 'Адрес неизвестен')[:150])}")
+    return "\n\n".join(lines), keyboards.candidate_page(offset, len(rows) > 5, category)
+
+
 def format_card(report: dict) -> str:
     place = report["place"]
     info = report["finding"]
@@ -37,14 +49,18 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
         await call.answer()
         return
     if action == "find":
-        await message.edit_text("Что показать за сегодня?", reply_markup=keyboards.browse())
+        await message.edit_text("Выберите категорию заведения.", reply_markup=keyboards.browse())
         await call.answer()
         return
     category = Category.__members__.get(action[5:]) if action.startswith("show_") else None
-    page = action.removeprefix("candidates_")
+    key, _, page = action.removeprefix("candidates_").rpartition("_")
+    page_category = Category.__members__.get(key)
     reviewing = action.startswith("candidates_") and page.isascii() and page.isdigit() and len(page) <= 8
     if reviewing and message.chat.type != "private":
         await call.answer("Откройте список в личном чате с ботом.", show_alert=True)
+        return
+    if reviewing and key and not page_category:
+        await call.answer("Неизвестная категория.")
         return
     if not reviewing and not category and action not in {"settings", "today", "all", *Category.__members__}:
         await call.answer(texts.stub(action), show_alert=True)
@@ -58,17 +74,10 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
         async with await AsyncConnection.connect(url, connect_timeout=5) as db:
             if reviewing:
                 offset = int(page)
-                rows = await preferences.candidates(db, offset)
-                labels = {"NEW": "ожидает проверки", "INCOMPLETE": "мало данных",
-                          "RESEARCHING": "на проверке", "CONFLICT": "есть противоречия"}
-                lines = [f"🔍 Кандидаты · {rows[0][3] if rows else 0}",
-                         "⚠️ Открытие пока не подтверждено."]
-                for i, (name, address, status, _) in enumerate(rows[:5], offset + 1):
-                    lines.append(f"{i}. {escape(name[:100])} · {labels[status]}\n"
-                                 f"{escape((address or 'Адрес неизвестен')[:150])}")
+                rows = await preferences.candidates(db, offset, page_category)
+                text, buttons = candidate_view(rows, offset, page_category)
                 await call.answer()
-                await message.edit_text("\n\n".join(lines),
-                                        reply_markup=keyboards.candidate_page(offset, len(rows) > 5))
+                await message.edit_text(text, reply_markup=buttons)
                 return
             user_id = call.from_user.id
             choices = await preferences.selected(db, user_id)
@@ -77,6 +86,8 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
                     choices = {category}
                 today = datetime.now(timezone(timedelta(hours=3))).date()
                 reports = await preferences.daily(db, choices, today)
+                pending = (await preferences.candidates(db, 0, category)
+                           if category and message.chat.type == "private" else [])
             elif action != "settings":
                 if action == "all":
                     updated = set(Category)
@@ -95,11 +106,14 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
 
     await call.answer()
     if category or action == "today":
-        if not reports:
+        if not reports and not pending:
             label = category.value if category else "Мои категории"
             await message.answer(f"{label} · За сегодня пока нет новых заведений.")
         for report in reports:
             await message.answer(format_card(report))
+        if pending:
+            text, buttons = candidate_view(pending, 0, category)
+            await message.answer(text, reply_markup=buttons)
     else:
         await message.edit_text("Выберите категории. Изменения сохраняются сразу.",
                                 reply_markup=keyboards.categories(choices))

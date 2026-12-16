@@ -48,10 +48,25 @@ async def daily(db: AsyncConnection, choices: set[Category], today: date):
     return reports
 
 
-async def candidates(db, offset):
+async def candidates(db, offset, category: Category | None = None):
     exists = await db.execute("SELECT to_regclass('organizations')")
     if not (await exists.fetchone())[0]:
         return []
+    if category:
+        rows = await db.execute(r"""
+            SELECT o.name, o.address, o.status, count(*) OVER ()
+            FROM organizations o
+            WHERE NOT o.demo AND o.status IN ('NEW','RESEARCHING','INCOMPLETE')
+              AND translate(o.name, 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ',
+                                    'абвгдеёжзийклмнопрстуфхцчшщъыьэюя')
+                  !~ '(^|[^а-яёa-z0-9])(азс|азкс|автозаправка|заправочная станция)([^а-яёa-z0-9]|$)'
+              AND (o.category IS NULL OR o.category = %s)
+              AND (SELECT array_agg(DISTINCT s.category)
+                   FROM organization_sources s
+                   WHERE s.organization_id=o.id AND s.category IS NOT NULL) = ARRAY[%s]::text[]
+            ORDER BY o.created_at DESC, o.id LIMIT 6 OFFSET %s
+        """, (category.value, category.value, offset))
+        return await rows.fetchall()
     rows = await db.execute("""
         SELECT name, address, status, count(*) OVER () FROM organizations
         WHERE NOT demo AND status IN ('NEW','RESEARCHING','INCOMPLETE','CONFLICT')

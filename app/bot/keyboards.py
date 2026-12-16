@@ -21,12 +21,15 @@ def main_menu(review=False) -> InlineKeyboardMarkup:
     return b.as_markup()
 
 
-def candidate_page(offset, more):
+def candidate_page(offset, more, category=None):
     b = InlineKeyboardBuilder()
+    prefix = f"candidates_{category.name}_" if category else "candidates_"
     if offset:
-        b.button(text="← Назад", callback_data=MenuCb(action=f"candidates_{max(0, offset-5)}"))
+        b.button(text="← Назад", callback_data=MenuCb(action=f"{prefix}{max(0, offset-5)}"))
     if more:
-        b.button(text="Далее →", callback_data=MenuCb(action=f"candidates_{offset+5}"))
+        b.button(text="Далее →", callback_data=MenuCb(action=f"{prefix}{offset+5}"))
+    if category:
+        b.button(text="К категориям", callback_data=MenuCb(action="find"))
     b.button(text="В меню", callback_data=MenuCb(action="home"))
     return b.as_markup()
 
