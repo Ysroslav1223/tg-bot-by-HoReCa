@@ -1,41 +1,91 @@
-from datetime import date
+import os
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
 
 from app.discovery.domain import Category, cutoff
 
 
+def local_now():
+    return datetime.now(ZoneInfo(os.getenv("BOT_TIMEZONE", "Europe/Kaliningrad")))
+
+
+async def initialize(db: AsyncConnection):
+    async with db.transaction():
+        await db.execute("SELECT pg_advisory_xact_lock(4802103)")
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS user_categories (
+                user_id BIGINT PRIMARY KEY, categories TEXT[] NOT NULL
+            );
+            ALTER TABLE user_categories ADD COLUMN IF NOT EXISTS subscribed_since date;
+            CREATE TABLE IF NOT EXISTS bot_deliveries (
+                user_id bigint NOT NULL, organization_id uuid NOT NULL,
+                title text NOT NULL, reserved_at timestamptz NOT NULL DEFAULT now(),
+                sent_at timestamptz, PRIMARY KEY(user_id, organization_id)
+            );
+            CREATE TABLE IF NOT EXISTS bot_runs (
+                day date PRIMARY KEY, agent_done boolean NOT NULL DEFAULT false,
+                attempts integer NOT NULL DEFAULT 0, finished boolean NOT NULL DEFAULT false
+            )
+        """)
+
+
 async def selected(db: AsyncConnection, user_id: int) -> set[Category]:
+    # Support a fresh database and the original standalone preferences API.
+    tables = await db.execute("SELECT to_regclass('user_categories')")
+    if not (await tables.fetchone())[0]:
+        await initialize(db)
     await db.execute("""
-        CREATE TABLE IF NOT EXISTS user_categories (
-            user_id BIGINT PRIMARY KEY, categories TEXT[] NOT NULL
-        )
-    """)
+        INSERT INTO user_categories (user_id, categories) VALUES (%s, %s)
+        ON CONFLICT DO NOTHING
+    """, (user_id, [item.value for item in Category]))
     cursor = await db.execute(
         "SELECT categories FROM user_categories WHERE user_id = %s FOR UPDATE", (user_id,)
     )
-    row = await cursor.fetchone()
-    return {Category(value) for value in row[0]} if row else set(Category)
+    return {Category(value) for value in (await cursor.fetchone())[0]}
 
 
-async def save(db: AsyncConnection, user_id: int, choices: set[Category]):
+async def save(db, user_id, choices):
+    if not choices:
+        raise ValueError("Нужна хотя бы одна категория")
     await db.execute("""
-        INSERT INTO user_categories VALUES (%s, %s)
+        INSERT INTO user_categories (user_id, categories) VALUES (%s, %s)
         ON CONFLICT (user_id) DO UPDATE SET categories = EXCLUDED.categories
-    """, (user_id, [item.value for item in choices]))
+    """, (user_id, [item.value for item in Category if item in choices]))
 
 
-async def daily(db: AsyncConnection, choices: set[Category], today: date):
+async def subscription(db, user_id, action=None):
+    if action in ("enable", "disable"):
+        await db.execute("""
+            UPDATE user_categories SET subscribed_since =
+            CASE WHEN %s THEN coalesce(subscribed_since, %s) END WHERE user_id=%s
+        """, (action == "enable", local_now().date(), user_id))
+    cursor = await db.execute("SELECT subscribed_since FROM user_categories WHERE user_id=%s", (user_id,))
+    return (await cursor.fetchone())[0]
+
+
+async def daily(db, choices, today: date, user_id=None, since=None):
     exists = await db.execute("SELECT to_regclass('organizations')")
     if not (await exists.fetchone())[0]:
         return []
+    # Without a recipient, return the raw selection for previews.
+    exclusion = "" if user_id is None else '''
+          AND NOT EXISTS (SELECT FROM bot_deliveries d
+                          WHERE d.user_id=%s AND d.organization_id=o.id)
+    '''
+    params = [local_now().tzinfo.key, since or today, today, [item.value for item in choices],
+              cutoff(today).isoformat(), today.isoformat()]
+    if user_id is not None:
+        params.append(user_id)
     rows = await db.execute("""
-        SELECT payload FROM organizations
-        WHERE NOT demo AND status='VERIFIED' AND (last_verified_at AT TIME ZONE 'Europe/Moscow')::date = %s
+        SELECT id, payload FROM organizations o
+        WHERE NOT demo AND status='VERIFIED'
+          AND (last_verified_at AT TIME ZONE %s)::date BETWEEN %s AND %s
           AND category = ANY(%s)
           AND category = payload #>> '{finding,category}'
-          AND (payload #>> '{finding,opened}')::date BETWEEN %s AND %s
+          AND payload #>> '{finding,opened}' BETWEEN %s AND %s
           AND payload #>> '{finding,new_location}' = 'true'
-        ORDER BY last_verified_at DESC, id
-    """, (today, [item.value for item in choices], cutoff(today), today))
-    return [row[0] for row in await rows.fetchall()]
+    """ + exclusion + " ORDER BY last_verified_at DESC, id", params)
+    records = await rows.fetchall()
+    return records if user_id is not None else [payload for _, payload in records]

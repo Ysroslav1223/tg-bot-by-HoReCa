@@ -1,83 +1,83 @@
+import logging
 import os
-from datetime import datetime, timedelta, timezone
-from html import escape
 
 from aiogram import Router
+from aiogram.enums import ChatType
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import CallbackQuery, Message
 from psycopg import AsyncConnection, Error
 
-from app.bot import keyboards, preferences, texts
+from app.bot import delivery, keyboards, preferences, texts
 from app.bot.callbacks import MenuCb
 from app.discovery.domain import Category
 
 router = Router(name="menu")
+log = logging.getLogger(__name__)
 
 
-def format_card(report: dict) -> str:
-    place = report["place"]
-    info = report["finding"]
-    lines = [place["name"], info["category"], place["address"], f"Открытие {info['opened']}",
-             info.get("manager"), info.get("role"), info.get("business_contact"),
-             *report["sources"][:2]]
-    return "\n".join(escape(line[:500]) for line in lines if line)
+async def display(message, text, markup):
+    try:
+        await message.edit_text(text, reply_markup=markup)
+    except TelegramBadRequest as exc:
+        if "message is not modified" not in exc.message:
+            raise
 
 
 @router.callback_query(MenuCb.filter())
 async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
     action = callback_data.action
     message = call.message
-    if not isinstance(message, Message):
-        await call.answer("Откройте /menu")
+    chat = getattr(message, "chat", None)
+    if not isinstance(message, Message) or (chat and chat.type != ChatType.PRIVATE):
+        await call.answer("Откройте /menu в личном чате с ботом.")
         return
+    await call.answer()
     if action == "home":
-        await message.edit_text(texts.WELCOME, reply_markup=keyboards.main_menu())
-        await call.answer()
-        return
+        return await display(message, texts.WELCOME, keyboards.main_menu())
     if action == "find":
-        await message.edit_text("Что показать за сегодня?", reply_markup=keyboards.browse())
-        await call.answer()
-        return
-    category = Category.__members__.get(action[5:]) if action.startswith("show_") else None
-    if not category and action not in {"settings", "today", "all", *Category.__members__}:
-        await call.answer(texts.stub(action), show_alert=True)
-        return
-
+        return await display(message, "Что показать за сегодня?", keyboards.browse())
+    category = Category.__members__.get(action.removeprefix("show_")) if action.startswith("show_") else None
+    user_id = call.from_user.id
     url = os.getenv("DATABASE_URL")
     if not url:
-        await call.answer("База данных ещё не настроена.", show_alert=True)
-        return
-    user_id = call.from_user.id
+        return await message.answer(texts.DB_ERROR)
     try:
         async with await AsyncConnection.connect(url, connect_timeout=5) as db:
             choices = await preferences.selected(db, user_id)
             if category or action == "today":
-                if category:
-                    choices = {category}
-                today = datetime.now(timezone(timedelta(hours=3))).date()
-                reports = await preferences.daily(db, choices, today)
-            elif action != "settings":
+                reports = await preferences.daily(db, {category} if category else choices,
+                                                  preferences.local_now().date(), user_id)
+            elif action in ("archive", "stats"):
+                text = await delivery.history(db, user_id, action == "stats")
+                markup = keyboards.main_menu()
+            elif action in ("broadcast", "enable", "disable"):
+                enabled = await preferences.subscription(db, user_id, action)
+                state = "включена" if enabled else "выключена"
+                text = f"Ежедневная рассылка {state}.\nКатегории · " + ", ".join(
+                    c.value for c in Category if c in choices)
+                markup = keyboards.broadcast(bool(enabled))
+            else:
+                text = "Выберите категории. Изменения сохраняются сразу."
                 if action == "all":
-                    updated = set(Category)
-                elif choices == set(Category):
-                    updated = {Category[action]}
-                else:
+                    choices = set(Category)
+                elif action in Category.__members__:
                     updated = choices ^ {Category[action]}
-                if not updated or updated == choices:
-                    await call.answer("Оставьте хотя бы одну категорию." if not updated else "Уже выбраны все.")
-                    return
-                choices = updated
+                    if updated:
+                        choices = updated
+                    else:
+                        text = "Оставьте хотя бы одну категорию."
                 await preferences.save(db, user_id, choices)
-    except Error:
-        await call.answer("База данных недоступна. Попробуйте позже.", show_alert=True)
-        return
-
-    await call.answer()
-    if category or action == "today":
-        if not reports:
-            label = category.value if category else "Мои категории"
-            await message.answer(f"{label} · За сегодня пока нет новых заведений.")
-        for report in reports:
-            await message.answer(format_card(report))
-    else:
-        await message.edit_text("Выберите категории. Изменения сохраняются сразу.",
-                                reply_markup=keyboards.categories(choices))
+                markup = keyboards.categories(choices)
+            await db.commit()
+            if category or action == "today":
+                if not await delivery.deliver(db, user_id, reports, message.answer):
+                    await message.answer("За сегодня новых заведений по этому фильтру пока нет.",
+                                         reply_markup=keyboards.main_menu())
+                return
+        await display(message, text, markup)
+    except Error as exc:
+        log.error("Database failure %s", type(exc).__name__)
+        await message.answer(texts.DB_ERROR)
+    except TelegramAPIError as exc:
+        log.warning("Telegram failure %s", type(exc).__name__)
+        await message.answer("Не удалось завершить отправку. Попробуйте позже.")

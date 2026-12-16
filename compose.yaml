@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:18
+    restart: unless-stopped
     environment:
       POSTGRES_DB: horeca
       POSTGRES_USER: horeca
@@ -14,6 +15,32 @@ services:
       - "127.0.0.1:5433:5432"
     volumes:
       - horeca_data:/var/lib/postgresql
+
+  bot: &bot
+    build: .
+    restart: unless-stopped
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: &common
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      DATABASE_URL: postgresql://horeca:${POSTGRES_PASSWORD}@postgres:5432/horeca
+      BOT_TIMEZONE: ${BOT_TIMEZONE:-Europe/Kaliningrad}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  scheduler:
+    <<: *bot
+    command: ["python", "-m", "app.main", "--scheduler"]
+    env_file: .env
+    environment:
+      <<: *common
+      TZ: ${BOT_TIMEZONE:-Europe/Kaliningrad}
 
 volumes:
   horeca_data:

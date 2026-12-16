@@ -39,3 +39,11 @@ def browse() -> InlineKeyboardMarkup:
     builder.button(text="В меню", callback_data=MenuCb(action="home"))
     builder.adjust(2, 2, 1)
     return builder.as_markup()
+
+
+def broadcast(enabled: bool) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.button(text="Выключить" if enabled else "Включить",
+                   callback_data=MenuCb(action="disable" if enabled else "enable"))
+    builder.button(text="В меню", callback_data=MenuCb(action="home"))
+    return builder.as_markup()
