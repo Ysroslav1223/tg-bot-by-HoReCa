@@ -57,7 +57,7 @@ class CollectionTests(unittest.TestCase):
             category="Кафе", independent=True, unresolved_conflict=False,
             opened=date.today(), opening_sources=urls, new_location=True,
             manager=None, role=None, business_contact=None, confirmed_name="Север",
-            confirmed_address="Ленина 10", confirmed_phone="222", contact_source=None)
+            confirmed_address="Ленина 10", confirmed_phone="222", contact_source=None, official_opening_source=None, operating_source=None)
         model.with_structured_output.return_value.invoke.return_value = facts
         investigate = build_graph(model)
         place = Place("1", "Север", "Ленина 10", "111", versions=(

@@ -27,7 +27,7 @@ def finding(**updates):
     values = dict(category="Кафе", independent=True, unresolved_conflict=False,
                   opened="2026-12-01", opening_sources=[FIRST, SECOND], new_location=True,
                   manager="Пётр Тестов", role="директор", business_contact="info@example.org",
-                  contact_source=CONTACT, confirmed_name="Север", confirmed_address="Мира 1",
+                  contact_source=CONTACT, official_opening_source=None, operating_source=None, confirmed_name="Север", confirmed_address="Мира 1",
                   confirmed_phone="00000")
     return ReconciledFinding(**{**values, **updates})
 
@@ -68,6 +68,14 @@ class EvidenceTests(unittest.TestCase):
             self.docs[CONTACT] = TEAM.replace("для сотрудничества", label)
             self.assertTrue(verify(facts, self.docs, TODAY))
             self.assertIsNone(facts.business_contact)
+
+    def test_official_date_and_independent_operation(self):
+        facts = finding(official_opening_source=FIRST, operating_source=SECOND,
+                        opening_sources=[FIRST])
+        docs = {FIRST: POST, SECOND: "Север, Мира 1, работает ежедневно."}
+        self.assertCountEqual(verify(facts, docs, TODAY), [FIRST, SECOND])
+        self.assertFalse(verify(facts, {**docs, SECOND: docs[SECOND].replace("Мира 1", "Мира 10")}, TODAY))
+        self.assertFalse(verify(facts.model_copy(update={"independent": False}), docs, TODAY))
 
     def test_date_window(self):
         for day, expected in [("2026-06-15", False), ("2026-06-16", True),

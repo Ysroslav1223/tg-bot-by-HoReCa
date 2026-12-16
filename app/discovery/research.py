@@ -33,6 +33,8 @@ class ReconciledFinding(ExtractedFinding):
     confirmed_address: str | None
     confirmed_phone: str | None
     contact_source: str | None
+    official_opening_source: str | None
+    operating_source: str | None
 
 
 class State(TypedDict, total=False):
@@ -56,6 +58,7 @@ def confirmed_sources(finding: ExtractedFinding, urls: list[str]) -> list[str]:
 
 RESEARCH = (
     "Проверь открытие конкретной точки HoReCa по названию, городу и адресу. "
+    "Ищи официальный сайт с датой и независимый обзор действующей точки по адресу. "
     "Сопоставь версии с учётом авторства и времени публикации, найди первоисточник "
     "расхождений и два независимых подтверждения. Для каждой точки укажи на одной "
     "строке название, адрес, категорию и фактическую дату открытия в формате YYYY-MM-DD. "
@@ -80,7 +83,9 @@ EXTRACT = (
     "открытие этой точки. Кофейня относится к кафе, гостиница к отелям. Не выводи "
     "категорию из запроса. opening_sources — только URL документов, где прямо "
     "подтверждены открытие, адрес и дата. independent=true только для разных авторов "
-    "и первоисточников, исключи перепечатки. Неизвестные сведения и спорный телефон "
+    "и первоисточников, исключи перепечатки. Можно подтвердить дату по официальному "
+    "сайту (official_opening_source), если независимый operating_source описывает "
+    "действующий ресторан по тому же адресу. Иначе эти поля null. Неизвестные сведения и спорный телефон "
     "оставь null. manager, role, business_contact и contact_source извлекай из одного "
     "документа, явно связывающего руководителя точки и его публичный рабочий контакт. "
     "Личные контакты и общие телефоны бронирования не используй."
@@ -137,7 +142,7 @@ def verify(facts, docs, today):
         for line in text.splitlines():
             if not contains_all(line, facts.confirmed_name, facts.confirmed_address):
                 continue
-            if not re.search(r"\b(?:открыл(?:ся|ась|ось|ись|и|а|о)?|открыт[аоы]?|начал[аио]? работу|заработал[аои]?)\b", line.casefold()):
+            if not re.search(r"\b(?:открыл(?:ся|ась|ось|ись|и|а|о)?|открыт[аоы]?|открытие ресторана|начал[аио]? работу|заработал[аои]?)\b", line.casefold()):
                 continue
             if re.search(r"откро|планиру|анонс|не открыл|после ремонт|открытие состоится",
                          line.casefold()):
@@ -149,7 +154,16 @@ def verify(facts, docs, today):
                 evidence.setdefault(normalized(line), url)
     sources = confirmed_sources(facts, list(evidence.values()))
     if not sources:
-        return []
+        official = facts.official_opening_source
+        operating = facts.operating_source
+        if not (official in evidence.values() and operating in docs and
+                contains_all(docs[operating], facts.confirmed_name, facts.confirmed_address) and
+                re.search(r"работает|подают|предлагают|принимает гостей", docs[operating].casefold())):
+            return []
+        pair = facts.model_copy(update={"opening_sources": [official, operating]})
+        sources = confirmed_sources(pair, [official, operating])
+        if not sources:
+            return []
     contact = docs.get(facts.contact_source, "")
     if not supported_contact(facts, contact):
         facts.manager = facts.role = facts.business_contact = facts.contact_source = None
@@ -198,7 +212,7 @@ def build_graph(model, budget=None, today=None, search=web_search):
         confirmed = replace(original, name=facts.confirmed_name or "", address=facts.confirmed_address or "")
         if original.address and identity(original)[1] != identity(confirmed)[1]:
             return {"sources": []}
-        if original.name and identity(original)[0] != identity(confirmed)[0]:
+        if original.name and identity(replace(original, name=original.name.split(",")[0].replace("&", " и ")))[0] != identity(confirmed)[0]:
             return {"sources": []}
         sources = verify(facts, state["documents"], today)
         return {"finding": facts, "sources": sources}
