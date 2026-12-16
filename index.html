@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Как работает агент HoReCa</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#152c32;--muted:#486068;--green:#00694f;--line:#d5e0dc}
+body{margin:0;background:#f6f9f7;color:var(--ink);font:17px/1.55 system-ui,sans-serif}
+main,header{width:min(1100px,91%);margin:auto}
+header,nav,.row{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid var(--line);padding:22px 0}
+.logo{display:flex;align-items:center;gap:10px;font-size:21px;letter-spacing:-.7px}
+.mark{width:30px;height:30px;border:7px solid var(--green);border-radius:50% 50% 50% 5px;transform:rotate(-45deg)}
+a{color:inherit;text-underline-offset:5px}
+nav a{text-decoration:none;font-size:15px;font-weight:600}
+a:hover{color:var(--green);text-decoration:underline}
+section{padding:42px 0;border-bottom:1px solid var(--line)}
+h1,h2,h3,p{margin:0 0 14px}
+h1,h2,h3{line-height:1.13;letter-spacing:-.04em}
+h1{font-size:clamp(36px,5.4vw,65px);max-width:900px}
+h2{font-size:clamp(27px,4vw,38px)}
+h3{font-size:22px}
+p{color:var(--muted);max-width:800px}
+.intro{font-size:20px;max-width:760px}
+.flow{display:grid;grid-template-columns:repeat(4,1fr);margin:30px 0 20px;background:#103c37;color:white;border-radius:22px;overflow:hidden}
+.step{position:relative;padding:26px 24px}
+.step+.step{border-left:1px solid #ffffff30}
+.step+.step:before{content:'›';position:absolute;top:31px;left:-12px;background:#103c37;border:1px solid #72928a;border-radius:50%;width:23px;text-align:center;line-height:22px;color:#c5f6be}
+.step b{display:block;font-size:40px;color:#b9f4b6;letter-spacing:-2px}
+.step span{display:block;color:#d2e6df;font-size:15px;margin-top:8px}
+.small{font-size:15px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:24px}
+article,.panel,details{background:white;border:1px solid var(--line);border-radius:15px;padding:24px}
+article p:last-child,details p:last-child,.panel p:last-child{margin:0}
+.label{color:var(--green);font-weight:700;font-size:14px;letter-spacing:.04em;margin-bottom:12px}
+.row{gap:8px;margin:22px 0 14px}
+button{color:var(--ink);font:inherit;font-weight:600;cursor:pointer;background:white;border:1px solid #aebfb9;border-radius:30px;padding:9px 17px}
+button[aria-pressed=true]{color:white;background:var(--green);border-color:var(--green)}
+button:hover{box-shadow:0 0 0 2px #90cdb7}
+table{width:100%;border-collapse:collapse;text-align:left}
+th,td{padding:13px 10px;border-bottom:1px solid var(--line)}
+th{font-size:14px;color:var(--muted)}
+.result{background:#e2f5e9;padding:18px;border-radius:10px;margin-top:20px}
+.result strong{color:#005d44}
+.result p{margin:4px 0 0;color:var(--ink)}
+details{margin-top:10px;padding:16px 21px}
+summary{cursor:pointer;font-weight:650}
+details p{margin:12px 0 0}
+code{font: .92em Consolas,monospace;overflow-wrap:anywhere;color:var(--green)}
+li{margin:10px 0}
+footer{padding:32px 0 60px}
+@media(max-width:760px){
+header,nav{gap:14px}.grid,.flow{grid-template-columns:1fr}
+.step{padding:18px 22px}.step b{font-size:30px;display:inline;margin-right:12px}
+.step+.step{border-top:1px solid #ffffff30;border-left:0}.step+.step:before{display:none}
+section{padding:30px 0}article,.panel{padding:16px}
+thead{display:none}tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}
+td{display:block;padding:2px;border:0}td:first-child{color:var(--green);font-weight:bold}
+td:before{content:attr(data-label);font-size:14px;color:var(--muted)}
+}
+body{background:#f7f9fc;color:#182941}
+:root{--ink:#182941;--muted:#465a73;--line:#d5dee9;--green:#264ec2}
+header{padding:18px 0}
+h1{font-size:clamp(38px,5vw,62px);max-width:950px}
+section{padding:46px 0}
+.label{letter-spacing:.02em}
+.band{border-radius:22px;background:#102441;padding:clamp(16px,3vw,34px);margin:26px 0 16px;color:white}
+.sources,.branches{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.band article{padding:18px;color:white;background:#1c3659;border-color:#39506d}
+.band p{color:#d8e6f9;font-size:16px;margin:6px 0 0}
+.band strong{font-size:30px;letter-spacing:-1px;color:#8ce4cb;display:block}
+.band h3{margin:0;font-size:19px}
+.join{height:24px;width:67.8%;margin:auto;border:solid #8ce4cb;border-width:0 2px 2px;position:relative}
+.join:before{content:'';position:absolute;left:50%;border-left:2px solid #8ce4cb;height:24px}
+.down{text-align:center;color:#82d8c6;line-height:34px;font-size:26px}
+.total{text-align:center;background:#d7f9ef;color:#0c493c;border-radius:12px;padding:12px;font-weight:700;font-size:19px}
+.explain{padding:16px 20px;border-left:4px solid #4268da;background:#eaf0ff;border-radius:0 10px 10px 0;margin-top:20px}
+.explain p{margin:0}
+.path{display:grid;grid-template-columns:1fr 36px 1fr 36px 1fr;align-items:center;margin:24px 0}
+.path article{height:100%;padding:20px}
+.path span{color:#4268da;text-align:center;font-size:24px}
+.path h3,.branches h3{font-size:20px}
+.chain{max-width:810px;margin:25px auto 0}
+.node{border:1px solid #c8d6ed;background:white;padding:17px 22px;border-radius:14px}
+.node b{font-size:19px}
+.node p{margin:4px 0 0}
+.ai{background:#e8edff;border-color:#adc1ff}
+.ai b{color:#2149ac}
+.chain .down{color:#647995}
+.branches{grid-template-columns:1fr 1fr}
+.yes{background:#e1f6ee;border-color:#9cddc7}
+.no{background:#fff3dc;border-color:#f2d59c}
+.db{display:grid;grid-template-columns:1fr 120px 1fr;align-items:stretch;gap:14px 0;margin:24px 0}
+.hub{grid-row:1/5;display:flex;flex-direction:column;justify-content:center;background:#102441;color:white}
+.hub p,.hub code{color:#bde6fa}
+.db article{padding:18px;min-width:0}
+.db p{margin:6px 0 0;font-size:16px}
+.link{align-self:center;text-align:center;color:#264ec2;font-size:14px;border-bottom:2px solid #7998dc;position:relative;padding-bottom:5px}
+.link:after{content:'';position:absolute;right:0;bottom:-6px;border:5px solid transparent;border-left:8px solid #7998dc;border-right:0}
+.db code{display:block;font-size:15px;margin-top:6px}
+@media(max-width:720px){
+.sources,.path,.branches,.db{display:flex;flex-direction:column;gap:10px}
+.join{display:none}.path span{transform:rotate(90deg)}
+.link{border:0;padding:0}.link:after{content:' ↓';position:static;border:0}
+.band strong{font-size:24px}.band article{padding:13px}
+}
+@media print{details>*{display:block}section{break-inside:avoid}nav{display:none}}</style>
+</head>
+<body>
+<header><strong class="logo"><i class="mark"></i>HoReCa Agent</strong>
+<nav><a href="#sources">Источники</a><a href="#matching">Дубли</a><a href="#agent">Работа ИИ</a><a href="#db">Хранение</a></nav></header>
+<main>
+<section id="sources">
+<h1>Как из трёх упоминаний получается одна карточка кафе</h1>
+<p class="intro">Проследим путь вымышленного кафе «Север». Программа находит совпадения, а ИИ выясняет, когда кафе открылось, кто им управляет и как связаться с этим человеком.</p>
+<div class="band">
+<h3>Откуда взялись 150 записей в тесте?</h3>
+<p>Мы придумали 50 заведений. Для каждого подготовили по одной записи от лица каждого из трёх источников.</p>
+<div class="sources" style="margin-top:20px">
+<article><strong>50</strong><h3>Карточки 2ГИС</h3><p>«Север»<br>ул. Ленина, 10</p></article>
+<article><strong>50</strong><h3>Посты Telegram</h3><p>«На Ленина, 10 открылось кафе SEVER»</p></article>
+<article><strong>50</strong><h3>Публикации СМИ</h3><p>«Кафе Север приняло первых гостей на улице Ленина, 10»</p></article>
+</div><div class="join"></div><div class="down">↓</div>
+<div class="total">150 упоминаний → 50 разных заведений</div>
+<p style="text-align:center;max-width:none;margin-top:14px">Пример иллюстрирует тест. В реальной выборке источники могут пересекаться лишь частично.</p>
+</div>
+<div class="explain"><p><b>Что работает сейчас.</b> Оператор запускает поиск из терминала. Python запрашивает у 2ГИС заведения по городу, категории и дате. Telegram и СМИ в тесте имитируются. ИИ уже может искать в интернете сведения об отдельной точке через веб-поиск.</p></div>
+</section>
+<section id="matching">
+<h2>Как программа узнаёт «Север»</h2>
+<div class="path"><article><div class="label">Внутри партии</div><h3>Сравнить записи</h3><p>Программа убирает различия в написании и собирает похожие записи в группы. Одиночные записи тоже идут дальше.</p></article><span>→</span>
+<article><div class="label">В PostgreSQL</div><h3>Найти знакомую точку</h3><p>Каждую группу сверяем с базой. Сначала ищем ID карточки в том же геосервисе, затем сравниваем данные заведения.</p></article><span>→</span>
+<article><div class="label">Перед вызовом ИИ</div><h3>Решить, кого проверить</h3><p>Известной проверенной точке добавляем источник. Новой выдаём постоянный номер и ставим в очередь на исследование.</p></article></div>
+<h3>Попробуйте изменить вторую запись</h3>
+<p>Для объединения обычно нужны два совпадения из трёх — название, адрес и телефон. Пропущенное поле не считается совпадением. Разные адреса или города защищают филиалы от ошибочного объединения.</p>
+<div class="row" id="cases"></div>
+<div class="panel">
+<table><thead><tr><th>Источник</th><th>Название</th><th>Адрес</th><th>Телефон</th></tr></thead>
+<tbody id="records"></tbody></table>
+<div class="result" aria-live="polite"><strong id="verdict"></strong><p id="reason"></p></div>
+</div>
+<details><summary>Какие правила применяет Python?</summary>
+<p>Одинаковый ID филиала в одном геосервисе даёт прямое совпадение. В остальных случаях нужны два совпадения из трёх полей — название, адрес, телефон. Известные названия, города и адреса не должны противоречить друг другу.</p>
+<p>Программа убирает лишние слова и знаки, приводит российские телефоны к сопоставимому виду и использует простую транслитерацию. Пустое поле совпадением не считается. Разные телефоны при одинаковом названии и адресе не мешают объединению.</p>
+<p>Если в базе подходят сразу несколько точек, входящая запись получает статус <code>CONFLICT</code>. Привязка к конкретному филиалу откладывается. Автоматического разрешения таких конфликтов пока нет.</p></details>
+</section>
+
+<section id="agent">
+<h2>Что именно делает ИИ?</h2>
+<p>Из трёх упоминаний программа собрала одну карточку. Теперь нужно понять, действительно ли кафе уже принимает гостей. Граф LangGraph передаёт данные между двумя шагами ИИ.</p>
+<div class="chain">
+<div class="node"><b>Python передаёт карточку</b><p>«Север», ул. Ленина, 10. У агента есть название и адрес, но пока нет подтверждённой даты.</p></div>
+<div class="down">↓</div>
+<div class="node ai"><b>ИИ ищет подтверждения в интернете</b><p>Ищет именно эту точку, сравнивает публикации и собирает ссылки. Допустим, 5 декабря прошла презентация, а 10 декабря кафе начало принимать гостей. Также ищет руководителя и его открытый рабочий контакт.</p></div>
+<div class="down">↓</div>
+<div class="branches"><div class="node no"><b>Нет ссылок</b><p>Исследование останавливается. Карточка остаётся в базе со статусом INCOMPLETE.</p></div>
+<div class="node ai"><b>Есть ссылки → ИИ извлекает факты</b><p>Выбирает 10 декабря как дату начала работы. Отмечает категорию, имя, должность и контакт, если они известны. Проверяет, не скопировали ли сайты одну новость.</p></div></div>
+<div class="down" style="margin-left:50%">↓</div>
+<div class="node"><b>Python проверяет вывод модели</b><p>Есть ли ссылки на двух разных доменах среди результатов поиска? Считает ли ИИ источники независимыми? Согласуются ли дата и адрес? Известна ли категория? Это первая работа точки, а не ремонт или анонс?</p><p id="period"></p></div>
+<div class="down">↓</div><div class="branches">
+<div class="node yes"><b>Да · VERIFIED</b><p>Сохраняем отчёт, дату и источники. Заведение может попасть в подборку по категории.</p></div>
+<div class="node no"><b>Нет · INCOMPLETE</b><p>В подборку не попадает. При новом поступлении карточки программа может повторить исследование.</p></div></div>
+</div>
+<div class="explain"><p><b>Что остаётся проверить.</b> Статус VERIFIED относится к открытию. Пока карточка может пройти без контакта руководителя. Если имя или должность неизвестны, программа убирает контакт из отчёта. Оценку независимости статей даёт модель, поэтому возможны ошибки.</p></div>
+</section>
+<section id="db">
+<h2>Как связаны пять таблиц PostgreSQL</h2>
+<p>Представим, что «Север» получил номер <b>А17</b>. Это короткое обозначение для примера. В базе используется длинный уникальный номер UUID. Он остаётся прежним при изменении телефона или названия.</p>
+<div class="db">
+<article class="hub"><h3>Заведение</h3><code>organizations</code><p><b>id = А17</b></p><p>«Север» · Ленина, 10</p><p>Здесь одна карточка точки, её статус и итоговый отчёт. К ней можно привязать много записей из каждой соседней таблицы.</p></article>
+<div class="link">А17 · 1 ко многим</div><article><b>Входящие записи</b><code>incoming_candidates</code><p>Три исходных упоминания, номер партии и результат сопоставления. У спорной записи номер заведения может быть пустым.</p></article>
+<div class="link">А17 · 1 ко многим</div><article><b>Источники</b><code>organization_sources</code><p>Версии карточки и ссылки на подтверждения. У каждого источника свой номер, например S1 или S2.</p></article>
+<div class="link">А17 · 1 ко многим</div><article><b>Контакты</b><code>contacts</code><p>Имя, должность и рабочий контакт. Поле source_id может указывать на источник S1. Сейчас агент оставляет его пустым, если нет точной привязки.</p></article>
+<div class="link">А17 · 1 ко многим</div><article><b>Результаты проверки</b><code>verification_results</code><p>Дата открытия, объяснение и список номеров источников S1, S2 в поле source_ids. Так можно проследить, на чём основан вывод.</p></article>
+</div>
+<p>Все четыре таблицы ссылаются на <code>organizations.id</code> через <code>organization_id</code>. Если у сети появится второй филиал по другому адресу, он получит собственный номер.</p>
+</section>
+<footer><h3>Что видит пользователь Telegram?</h3><p>В «Сегодняшней подборке» бот показывает реальные карточки, проверенные сегодня по московскому времени, с учётом выбранных категорий. Настройки хранятся отдельно в <code>user_categories</code>. Автоматическая ежедневная рассылка пока не подключена.</p><a href="#">В начало</a></footer>
+</main>
+<script>
+const examples = [
+  ['Без телефона',['SEVER','Ленина, д. 10','—'],'Одна группа','Совпадают название и адрес. Отсутствие телефона не мешает объединить записи.'],
+  ['Без адреса',['Север','—','8 900 000-00-01'],'Одна группа','В этом примере есть только одна подходящая точка. Название и телефон совпали после нормализации.'],
+  ['Другой филиал',['Север','Ленина, 12','8 900 000-00-01'],'Две группы','Адреса разные. Даже общий номер сети не даёт оснований объединить два филиала.'],
+  ['Только название',['Север','—','—'],'Две группы','Совпало только название. Данных для автоматического объединения недостаточно.']
+];
+const first = ['Ресторан Север','ул. Ленина, 10','+7 (900) 000-00-01'];
+function select(index) {
+  const [,second,title,description] = examples[index];
+  const body = document.querySelector('#records');
+  body.replaceChildren();
+  [['2ГИС',...first],['Публикация',...second]].forEach(values => {
+    const row = body.insertRow();
+    values.forEach((value,i) => {
+      const cell = row.insertCell();
+      cell.dataset.label = ['', 'Название: ', 'Адрес: ', 'Телефон: '][i];
+      cell.textContent = value;
+    });
+  });
+  document.querySelector('#verdict').textContent = title;
+  document.querySelector('#reason').textContent = description;
+  document.querySelectorAll('#cases button').forEach((button,i) => button.setAttribute('aria-pressed',i===index));
+}
+examples.forEach(([label],index) => {
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.onclick = () => select(index);
+  document.querySelector('#cases').append(button);
+});
+select(0);
+const today = new Date();
+const start = new Date(today.getFullYear(),today.getMonth()-6,1);
+const last = new Date(start.getFullYear(),start.getMonth()+1,0).getDate();
+start.setDate(Math.min(today.getDate(),last));
+document.querySelector('#period').textContent = 'По дате вашего устройства подходят открытия с '+start.toLocaleDateString('ru-RU')+' по '+today.toLocaleDateString('ru-RU')+' включительно.';
+</script>
+</body>
+</html>
