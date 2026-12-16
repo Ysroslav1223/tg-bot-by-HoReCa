@@ -60,30 +60,81 @@ thead{display:none}tr{display:block;padding:10px 0;border-bottom:1px solid var(-
 td{display:block;padding:2px;border:0}td:first-child{color:var(--green);font-weight:bold}
 td:before{content:attr(data-label);font-size:14px;color:var(--muted)}
 }
-</style>
+body{background:#f7f9fc;color:#182941}
+:root{--ink:#182941;--muted:#465a73;--line:#d5dee9;--green:#264ec2}
+header{padding:18px 0}
+h1{font-size:clamp(38px,5vw,62px);max-width:950px}
+section{padding:46px 0}
+.label{letter-spacing:.02em}
+.band{border-radius:22px;background:#102441;padding:clamp(16px,3vw,34px);margin:26px 0 16px;color:white}
+.sources,.branches{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.band article{padding:18px;color:white;background:#1c3659;border-color:#39506d}
+.band p{color:#d8e6f9;font-size:16px;margin:6px 0 0}
+.band strong{font-size:30px;letter-spacing:-1px;color:#8ce4cb;display:block}
+.band h3{margin:0;font-size:19px}
+.join{height:24px;width:67.8%;margin:auto;border:solid #8ce4cb;border-width:0 2px 2px;position:relative}
+.join:before{content:'';position:absolute;left:50%;border-left:2px solid #8ce4cb;height:24px}
+.down{text-align:center;color:#82d8c6;line-height:34px;font-size:26px}
+.total{text-align:center;background:#d7f9ef;color:#0c493c;border-radius:12px;padding:12px;font-weight:700;font-size:19px}
+.explain{padding:16px 20px;border-left:4px solid #4268da;background:#eaf0ff;border-radius:0 10px 10px 0;margin-top:20px}
+.explain p{margin:0}
+.path{display:grid;grid-template-columns:1fr 36px 1fr 36px 1fr;align-items:center;margin:24px 0}
+.path article{height:100%;padding:20px}
+.path span{color:#4268da;text-align:center;font-size:24px}
+.path h3,.branches h3{font-size:20px}
+.chain{max-width:810px;margin:25px auto 0}
+.node{border:1px solid #c8d6ed;background:white;padding:17px 22px;border-radius:14px}
+.node b{font-size:19px}
+.node p{margin:4px 0 0}
+.ai{background:#e8edff;border-color:#adc1ff}
+.ai b{color:#2149ac}
+.chain .down{color:#647995}
+.branches{grid-template-columns:1fr 1fr}
+.yes{background:#e1f6ee;border-color:#9cddc7}
+.no{background:#fff3dc;border-color:#f2d59c}
+.db{display:grid;grid-template-columns:1fr 120px 1fr;align-items:stretch;gap:14px 0;margin:24px 0}
+.hub{grid-row:1/5;display:flex;flex-direction:column;justify-content:center;background:#102441;color:white}
+.hub p,.hub code{color:#bde6fa}
+.db article{padding:18px;min-width:0}
+.db p{margin:6px 0 0;font-size:16px}
+.link{align-self:center;text-align:center;color:#264ec2;font-size:14px;border-bottom:2px solid #7998dc;position:relative;padding-bottom:5px}
+.link:after{content:'';position:absolute;right:0;bottom:-6px;border:5px solid transparent;border-left:8px solid #7998dc;border-right:0}
+.db code{display:block;font-size:15px;margin-top:6px}
+@media(max-width:720px){
+.sources,.path,.branches,.db{display:flex;flex-direction:column;gap:10px}
+.join{display:none}.path span{transform:rotate(90deg)}
+.link{border:0;padding:0}.link:after{content:' ↓';position:static;border:0}
+.band strong{font-size:24px}.band article{padding:13px}
+}
+@media print{details>*{display:block}section{break-inside:avoid}nav{display:none}}</style>
 </head>
 <body>
 <header><strong class="logo"><i class="mark"></i>HoReCa Agent</strong>
-<nav><a href="#matching">Совпадения</a><a href="#checks">Проверки</a><a href="#db">База данных</a></nav></header>
+<nav><a href="#sources">Источники</a><a href="#matching">Дубли</a><a href="#agent">Работа ИИ</a><a href="#db">Хранение</a></nav></header>
 <main>
-<section>
-<h1>Как агент находит новые заведения</h1>
-<p class="intro">Python объединяет повторы и сверяет их с базой. ИИ ищет подтверждения открытия и рабочие контакты руководителя. PostgreSQL хранит результат и источники.</p>
-<div class="flow">
-<div class="step"><b>150</b>входящих записей<span>По 50 из трёх источников</span></div>
-<div class="step"><b>50</b>групп после сравнения<span>По три записи об одной точке</span></div>
-<div class="step"><b>50</b>новых заведений<span>Тестовая база была пустой</span></div>
-<div class="step"><b>0</b>повторных исследований<span>При повторном поступлении проверенной карточки</span></div>
+<section id="sources">
+<h1>Как из трёх упоминаний получается одна карточка кафе</h1>
+<p class="intro">Проследим путь вымышленного кафе «Север». Программа находит совпадения, а ИИ выясняет, когда кафе открылось, кто им управляет и как связаться с этим человеком.</p>
+<div class="band">
+<h3>Откуда взялись 150 записей в тесте?</h3>
+<p>Мы придумали 50 заведений. Для каждого подготовили по одной записи от лица каждого из трёх источников.</p>
+<div class="sources" style="margin-top:20px">
+<article><strong>50</strong><h3>Карточки 2ГИС</h3><p>«Север»<br>ул. Ленина, 10</p></article>
+<article><strong>50</strong><h3>Посты Telegram</h3><p>«На Ленина, 10 открылось кафе SEVER»</p></article>
+<article><strong>50</strong><h3>Публикации СМИ</h3><p>«Кафе Север приняло первых гостей на улице Ленина, 10»</p></article>
+</div><div class="join"></div><div class="down">↓</div>
+<div class="total">150 упоминаний → 50 разных заведений</div>
+<p style="text-align:center;max-width:none;margin-top:14px">Пример иллюстрирует тест. В реальной выборке источники могут пересекаться лишь частично.</p>
 </div>
-<p class="small">Пример из автоматического теста с искусственными данными и имитацией ответа ИИ. Числа показывают один сценарий, а не статистику реальных открытий.</p>
-<div class="grid">
-<article><div class="label">Запуск</div><h3>Откуда берутся записи?</h3><p>Сейчас оператор запускает агента в терминале и задаёт город и запрос. Python получает карточки через API 2ГИС. Отдельные сборщики Telegram и СМИ ещё не подключены.</p></article>
-<article><div class="label">Порядок работы</div><h3>Когда подключается ИИ?</h3><p>После сравнения всей партии и сверки с базой. По умолчанию агент исследует до трёх кандидатов за запуск. Сначала берёт новые записи, затем повторяет незавершённые проверки.</p></article>
-</div>
+<div class="explain"><p><b>Что работает сейчас.</b> Оператор запускает поиск из терминала. Python запрашивает у 2ГИС заведения по городу, категории и дате. Telegram и СМИ в тесте имитируются. ИИ уже может искать в интернете сведения об отдельной точке через веб-поиск.</p></div>
 </section>
 <section id="matching">
-<h2>Одно заведение или два?</h2>
-<p>Выберите пример. Меняются данные второй записи и решение, которое примет программа.</p>
+<h2>Как программа узнаёт «Север»</h2>
+<div class="path"><article><div class="label">Внутри партии</div><h3>Сравнить записи</h3><p>Программа убирает различия в написании и собирает похожие записи в группы. Одиночные записи тоже идут дальше.</p></article><span>→</span>
+<article><div class="label">В PostgreSQL</div><h3>Найти знакомую точку</h3><p>Каждую группу сверяем с базой. Сначала ищем ID карточки в том же геосервисе, затем сравниваем данные заведения.</p></article><span>→</span>
+<article><div class="label">Перед вызовом ИИ</div><h3>Решить, кого проверить</h3><p>Известной проверенной точке добавляем источник. Новой выдаём постоянный номер и ставим в очередь на исследование.</p></article></div>
+<h3>Попробуйте изменить вторую запись</h3>
+<p>Для объединения обычно нужны два совпадения из трёх — название, адрес и телефон. Пропущенное поле не считается совпадением. Разные адреса или города защищают филиалы от ошибочного объединения.</p>
 <div class="row" id="cases"></div>
 <div class="panel">
 <table><thead><tr><th>Источник</th><th>Название</th><th>Адрес</th><th>Телефон</th></tr></thead>
@@ -95,30 +146,36 @@ td:before{content:attr(data-label);font-size:14px;color:var(--muted)}
 <p>Программа убирает лишние слова и знаки, приводит российские телефоны к сопоставимому виду и использует простую транслитерацию. Пустое поле совпадением не считается. Разные телефоны при одинаковом названии и адресе не мешают объединению.</p>
 <p>Если в базе подходят сразу несколько точек, входящая запись получает статус <code>CONFLICT</code>. Привязка к конкретному филиалу откладывается. Автоматического разрешения таких конфликтов пока нет.</p></details>
 </section>
-<section id="checks">
-<h2>Как проверяют открытие</h2>
-<div class="grid">
-<article><div class="label">LangGraph · два шага</div><h3>Исследование и извлечение</h3>
-<ol><li>Модель ищет в интернете сведения о конкретной точке, дате начала работы и руководителе. Сохраняет текст и ссылки.</li>
-<li>Если есть ссылки, второй вызов модели выделяет дату, категорию, имя, должность и рабочий контакт. Модель оценивает независимость публикаций и противоречия.</li></ol>
-<p>Анонс, ремонт и смена меню не подтверждают первое открытие.</p></article>
-<article><div class="label">Python · условия отбора</div><h3>Что нужно для сохранения отчёта?</h3>
-<ul><li>Ресторан, кафе, отель или глэмпинг.</li><li>Два разных домена среди ссылок из веб-поиска. Модель считает источники независимыми и не видит неразрешённых расхождений.</li><li>Первая фактическая дата открытия попадает в последние шесть календарных месяцев, включая сегодня.</li></ul>
-<p id="period"></p></article>
+
+<section id="agent">
+<h2>Что именно делает ИИ?</h2>
+<p>Из трёх упоминаний программа собрала одну карточку. Теперь нужно понять, действительно ли кафе уже принимает гостей. Граф LangGraph передаёт данные между двумя шагами ИИ.</p>
+<div class="chain">
+<div class="node"><b>Python передаёт карточку</b><p>«Север», ул. Ленина, 10. У агента есть название и адрес, но пока нет подтверждённой даты.</p></div>
+<div class="down">↓</div>
+<div class="node ai"><b>ИИ ищет подтверждения в интернете</b><p>Ищет именно эту точку, сравнивает публикации и собирает ссылки. Допустим, 5 декабря прошла презентация, а 10 декабря кафе начало принимать гостей. Также ищет руководителя и его открытый рабочий контакт.</p></div>
+<div class="down">↓</div>
+<div class="branches"><div class="node no"><b>Нет ссылок</b><p>Исследование останавливается. Карточка остаётся в базе со статусом INCOMPLETE.</p></div>
+<div class="node ai"><b>Есть ссылки → ИИ извлекает факты</b><p>Выбирает 10 декабря как дату начала работы. Отмечает категорию, имя, должность и контакт, если они известны. Проверяет, не скопировали ли сайты одну новость.</p></div></div>
+<div class="down" style="margin-left:50%">↓</div>
+<div class="node"><b>Python проверяет вывод модели</b><p>Есть ли ссылки на двух разных доменах среди результатов поиска? Считает ли ИИ источники независимыми? Согласуются ли дата и адрес? Известна ли категория? Это первая работа точки, а не ремонт или анонс?</p><p id="period"></p></div>
+<div class="down">↓</div><div class="branches">
+<div class="node yes"><b>Да · VERIFIED</b><p>Сохраняем отчёт, дату и источники. Заведение может попасть в подборку по категории.</p></div>
+<div class="node no"><b>Нет · INCOMPLETE</b><p>В подборку не попадает. При новом поступлении карточки программа может повторить исследование.</p></div></div>
 </div>
-<details open><summary>Что означает статус VERIFIED?</summary>
-<p>Карточка прошла проверку открытия. Рабочий контакт пока необязателен. Если неизвестны имя или должность, программа убирает контакт из отчёта. В таблице контактов подтверждение хранится отдельно.</p>
-<p>Если подтверждений не хватает или исследование завершилось ошибкой, карточка получает <code>INCOMPLETE</code>. Повторная проверка возможна при следующем поступлении кандидата. Разные домены сами по себе не доказывают независимость публикаций.</p></details>
+<div class="explain"><p><b>Что остаётся проверить.</b> Статус VERIFIED относится к открытию. Пока карточка может пройти без контакта руководителя. Если имя или должность неизвестны, программа убирает контакт из отчёта. Оценку независимости статей даёт модель, поэтому возможны ошибки.</p></div>
 </section>
 <section id="db">
-<h2>Как устроена база данных</h2>
-<p>У физической точки один постоянный <code>organization_id</code>. PostgreSQL создаёт UUID при добавлении организации и запрещает его изменение. Карточку узнают по данным или ID карты, затем связывают с этим UUID.</p>
-<details open><summary>Входящие записи · <code>incoming_candidates</code></summary>
-<p>Каждое поступление сохраняется со своим ID, номером партии, исходными полями и статусом обработки. Даже если три записи относятся к одному ресторану, здесь останутся все три. У спорной записи ссылка на организацию может быть пустой.</p></details>
-<details><summary>Заведения · <code>organizations</code></summary><p>Одна строка на точку. Здесь хранятся название, адрес, телефон, город, стадия проверки и итоговый отчёт. Новая запись проходит путь <code>NEW → RESEARCHING → VERIFIED</code> или остаётся на доработке. Проверенная точка повторно к ИИ не отправляется.</p></details>
-<details><summary>Источники · <code>organization_sources</code></summary><p>Версии сведений от сборщиков и ссылки из исследования. Например, у одного кафе могут быть карточка карты, публикация и страница сайта. Новый источник можно добавить к уже известной точке.</p></details>
-<details><summary>Руководители · <code>contacts</code></summary><p>Имя, должность, рабочий контакт и признак проверки. Таблица допускает нескольких людей, но текущая модель извлекает одного руководителя за исследование.</p></details>
-<details><summary>Результаты · <code>verification_results</code></summary><p>Для прошедшей отбор карточки сохраняются дата открытия, текст исследования, ссылки на записи источников и время проверки. Отдельная история решений по каждому спорному полю пока не ведётся.</p></details>
+<h2>Как связаны пять таблиц PostgreSQL</h2>
+<p>Представим, что «Север» получил номер <b>А17</b>. Это короткое обозначение для примера. В базе используется длинный уникальный номер UUID. Он остаётся прежним при изменении телефона или названия.</p>
+<div class="db">
+<article class="hub"><h3>Заведение</h3><code>organizations</code><p><b>id = А17</b></p><p>«Север» · Ленина, 10</p><p>Здесь одна карточка точки, её статус и итоговый отчёт. К ней можно привязать много записей из каждой соседней таблицы.</p></article>
+<div class="link">А17 · 1 ко многим</div><article><b>Входящие записи</b><code>incoming_candidates</code><p>Три исходных упоминания, номер партии и результат сопоставления. У спорной записи номер заведения может быть пустым.</p></article>
+<div class="link">А17 · 1 ко многим</div><article><b>Источники</b><code>organization_sources</code><p>Версии карточки и ссылки на подтверждения. У каждого источника свой номер, например S1 или S2.</p></article>
+<div class="link">А17 · 1 ко многим</div><article><b>Контакты</b><code>contacts</code><p>Имя, должность и рабочий контакт. Поле source_id может указывать на источник S1. Сейчас агент оставляет его пустым, если нет точной привязки.</p></article>
+<div class="link">А17 · 1 ко многим</div><article><b>Результаты проверки</b><code>verification_results</code><p>Дата открытия, объяснение и список номеров источников S1, S2 в поле source_ids. Так можно проследить, на чём основан вывод.</p></article>
+</div>
+<p>Все четыре таблицы ссылаются на <code>organizations.id</code> через <code>organization_id</code>. Если у сети появится второй филиал по другому адресу, он получит собственный номер.</p>
 </section>
 <footer><h3>Что видит пользователь Telegram?</h3><p>В «Сегодняшней подборке» бот показывает реальные карточки, проверенные сегодня по московскому времени, с учётом выбранных категорий. Настройки хранятся отдельно в <code>user_categories</code>. Автоматическая ежедневная рассылка пока не подключена.</p><a href="#">В начало</a></footer>
 </main>
