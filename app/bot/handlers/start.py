@@ -10,4 +10,7 @@ router = Router(name="start")
 @router.message(CommandStart())
 @router.message(Command("menu"))
 async def cmd_start(message: Message) -> None:
-    await message.answer(texts.WELCOME, reply_markup=keyboards.main_menu(review=message.chat.type == "private"))
+    if message.chat.type != "private":
+        await message.answer("Откройте личный чат с ботом.")
+        return
+    await message.answer(texts.WELCOME, reply_markup=keyboards.main_menu())

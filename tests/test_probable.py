@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock, Mock, patch
 from aiogram.types import Message
 
 from app.bot.callbacks import MenuCb
-from app.bot.handlers.menu import format_card, menu
-from app.bot.keyboards import main_menu
+from app.bot.handlers.menu import menu
+from app.bot.delivery import format_card
 from app.bot.handlers.start import cmd_start
 from app.discovery.domain import Place, month_in_window
 from app.discovery.research import ReconciledFinding, build_graph, probable_sources
@@ -20,6 +20,7 @@ URL = "https://venue.example/news"
 
 def investigate(*, official=True, text="Север, Мира 1 открылся в октябре 2026 года", **changes):
     facts = ReconciledFinding(
+        confirmed_city=None, reason=None, opening_quote=None, operating_quote=None,
         opened=None, opening_month="2026-10", category="Кафе", independent=False,
         new_location=True, unresolved_conflict=False, manager="Test", role="CEO",
         business_contact="test@example.org", contact_source=URL,
@@ -36,6 +37,7 @@ class Evidence(unittest.TestCase):
     def test_two_independent_indirect_reports(self):
         second = "https://press.example/news"
         facts = ReconciledFinding(
+            confirmed_city=None, reason=None, opening_quote=None, operating_quote=None,
             category="Кафе", independent=True, new_location=True, unresolved_conflict=False,
             opened=None, opening_month="2026-10", confirmed_name="Север", confirmed_address="Мира 1",
             opening_sources=[URL, second], official_opening_source=None, operating_source=None,
@@ -85,7 +87,6 @@ class Access(unittest.IsolatedAsyncioTestCase):
         self.assertIn("не подтверждено", message.edit_text.await_args.args[0])
 
     async def test_group_callback_is_private_only(self):
-        self.assertNotIn("candidates_", str(main_menu()))
         call = Mock(message=Mock(spec=Message), answer=AsyncMock())
         call.message.chat = Mock(type="group")
         with patch("app.bot.handlers.menu.AsyncConnection.connect") as connect:

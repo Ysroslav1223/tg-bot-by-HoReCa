@@ -1,0 +1,158 @@
+import asyncio
+import os
+import sys
+import unittest
+from datetime import time, timedelta
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
+from uuid import uuid4
+
+import psycopg
+from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
+from aiogram.methods import SendMessage
+from aiogram.types import Message, Update
+from psycopg.conninfo import make_conninfo
+from psycopg.types.json import Jsonb
+
+from app import scheduler
+from app.bot import delivery, preferences
+from app.bot.callbacks import MenuCb
+from app.bot.handlers.menu import menu
+from app.bot.factory import create_bot, create_dispatcher
+from app.discovery.domain import Category
+
+
+def sample(day):
+    return {"place": {"name": "<Лето>", "address": "Мира 1"},
+            "finding": {"category": "Кафе", "opened": day.isoformat(), "new_location": True},
+            "sources": ["javascript:bad", "https://example.org/a?x=1&y=2"]}
+
+
+class Interaction(unittest.IsolatedAsyncioTestCase):
+    def test_card(self):
+        text = delivery.format_card(sample(preferences.local_now().date()))
+        self.assertIn("&lt;Лето&gt;", text)
+        self.assertIn('href="https://example.org/a?x=1&amp;y=2"', text)
+        self.assertNotIn("javascript", text)
+
+    async def test_unavailable(self):
+        call = Mock(message=Mock(spec=Message), answer=AsyncMock())
+        call.message.answer = AsyncMock()
+        with patch.dict(os.environ, DATABASE_URL="test"), patch.object(
+                psycopg.AsyncConnection, "connect", AsyncMock(side_effect=psycopg.OperationalError)):
+            await menu(call, MenuCb(action="today"))
+        self.assertIn("недоступна", call.message.answer.await_args.args[0])
+
+
+@unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "requires TEST_DATABASE_URL")
+class Integration(unittest.TestCase):
+    def test_restart_and_race(self):
+        factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
+        with asyncio.Runner(loop_factory=factory) as runner:
+            runner.run(self.scenario())
+
+    async def scenario(self):
+        schema = "bot_test_" + uuid4().hex
+        url = os.environ["TEST_DATABASE_URL"]
+        dsn = make_conninfo(url, options="-c search_path=" + schema)
+        async with await psycopg.AsyncConnection.connect(url, autocommit=True) as admin:
+            await admin.execute(f"CREATE SCHEMA {schema}")
+            try:
+                with patch.dict(os.environ, DATABASE_URL=dsn, RUN_AGENT="1"):
+                    await self.check_delivery(dsn)
+                    await self.check_dispatcher()
+            finally:
+                await admin.execute(f"DROP SCHEMA {schema} CASCADE")
+
+    async def check_delivery(self, dsn):
+        now = preferences.local_now()
+        report = sample(now.date())
+        async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as db:
+            await preferences.initialize(db)
+            await db.execute(Path("app/discovery/schema.sql").read_text(encoding="utf-8"))
+            for demo, status in [(True, "VERIFIED"), (False, "CONFLICT"), (False, "VERIFIED")]:
+                await db.execute("""
+                    INSERT INTO organizations(name, category, demo, status, last_verified_at, payload)
+                    VALUES ('Лето','Кафе',%s,%s,%s,%s)
+                """, (demo, status, now, Jsonb(report)))
+            for uid, cat in [(1, Category.CAFE), (2, Category.HOTEL), (3, Category.CAFE)]:
+                await preferences.save(db, uid, {cat})
+                await preferences.subscription(db, uid, "enable")
+            await preferences.subscription(db, 3, "disable")
+        call = Mock(message=Mock(spec=Message), answer=AsyncMock())
+        call.message.edit_text = AsyncMock()
+        call.from_user.id = 5
+        for action in ["settings", "CAFE", "enable", "disable"]:
+            await menu(call, MenuCb(action=action))
+        async with await psycopg.AsyncConnection.connect(dsn) as db:
+            self.assertEqual(await preferences.selected(db, 5), set(Category) - {Category.CAFE})
+            self.assertIsNone(await preferences.subscription(db, 5))
+        bot = AsyncMock()
+        with patch.object(scheduler, "run_agent", side_effect=[1, 0, 0]) as agent:
+            await scheduler.tick(bot, now, time())
+            bot.send_message.assert_not_awaited()
+            await scheduler.tick(bot, now, time())
+            await scheduler.tick(bot, now, time())
+            self.assertEqual(agent.await_count, 2)
+            await scheduler.tick(bot, now + timedelta(days=1), time())
+        bot.send_message.assert_awaited_once()
+        self.assertEqual(bot.send_message.await_args.args[0], 1)
+        async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as db:
+            await preferences.initialize(db)
+            self.assertIn("Лето", await delivery.history(db, 1))
+            self.assertFalse(await preferences.daily(db, set(Category), now.date(), 1))
+            reports = await preferences.daily(db, set(Category), now.date(), 3)
+            self.assertEqual(len(reports), 1)
+            send = AsyncMock()
+            async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as other:
+                await asyncio.gather(*(delivery.deliver(conn, 3, reports, send) for conn in (db, other)))
+            send.assert_awaited_once()
+            with self.assertRaises(TimeoutError):
+                await delivery.deliver(db, 4, reports, AsyncMock(side_effect=TimeoutError))
+            self.assertEqual(await delivery.deliver(db, 4, reports, send), 0)
+            self.assertIn("пуст", await delivery.history(db, 4))
+
+            method = SendMessage(chat_id=6, text="Проверка")
+            limited = TelegramRetryAfter(method=method, message="Rate limited", retry_after=1)
+            with self.assertRaises(TelegramRetryAfter):
+                await delivery.deliver(db, 6, reports, AsyncMock(side_effect=limited))
+            self.assertEqual(await delivery.deliver(db, 6, reports, AsyncMock()), 1)
+            await preferences.save(db, 7, {Category.CAFE})
+            await preferences.subscription(db, 7, "enable")
+            blocked = TelegramForbiddenError(method=method, message="Blocked")
+            with self.assertRaises(TelegramForbiddenError):
+                await delivery.deliver(db, 7, reports, AsyncMock(side_effect=blocked), automatic=True)
+            self.assertIsNone(await preferences.subscription(db, 7))
+
+    async def check_dispatcher(self):
+        # Exercise Aiogram routing, filters and bound Message methods without Telegram I/O.
+        dispatcher = create_dispatcher()
+        user = {"id": 80, "is_bot": False, "first_name": "Test"}
+        message = {"message_id": 1, "date": 1700000000, "from": user,
+                   "chat": {"id": 80, "type": "private"}}
+        async with create_bot("123456:test") as bot:
+            bot.session = AsyncMock()
+            await dispatcher.feed_update(bot, Update.model_validate({
+                "update_id": 1, "message": {**message, "text": "/start"}
+            }))
+            start = bot.session.await_args.args[1]
+            self.assertIsInstance(start, SendMessage)
+            self.assertEqual(len(start.reply_markup.inline_keyboard), 5)
+            self.assertEqual(start.reply_markup.inline_keyboard[-1][0].callback_data,
+                             MenuCb(action="candidates_0").pack())
+
+            async def click(action):
+                callback = {"id": "q", "from": user, "chat_instance": "chat",
+                            "message": message, "data": MenuCb(action=action).pack()}
+                await dispatcher.feed_update(bot, Update.model_validate({
+                    "update_id": 2, "callback_query": callback
+                }))
+                return bot.session.await_args.args[1]
+
+            await click("find")
+            card = await click("show_CAFE")
+            self.assertIn("&lt;Лето&gt;", card.text)
+            self.assertIn("https://example.org", card.text)
+            self.assertIn("пока нет", (await click("today")).text)
+            self.assertIn("Лето", (await click("archive")).text)
+            self.assertIn("заведений · 1", (await click("stats")).text)

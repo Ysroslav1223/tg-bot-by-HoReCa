@@ -53,21 +53,32 @@ class Report:
     probable: bool = False
 
     def qualifies(self, today: date) -> bool:
-        opened = self.finding.opened
         if self.probable:
             if not (self.finding.category and self.place.name and self.place.address):
                 return False
-            if not opened:
-                return bool(self.sources and self.finding.new_location
-                            and month_in_window(self.finding.opening_month, today))
-        return bool(self.sources and self.finding.new_location and opened
-                    and cutoff(today) <= opened <= today)
+            if not self.finding.opened and not month_in_window(self.finding.opening_month, today):
+                return False
+        if not self.sources or not self.finding.new_location:
+            return False
+        if self.finding.opened:
+            return cutoff(today) <= self.finding.opened <= today
+        month = self.finding.opening_month
+        return bool(month and first_full_month(today) <= month <= today.strftime("%Y-%m"))
 
 
 def cutoff(today: date) -> date:
     year = today.year - int(today.month <= 6)
     month = (today.month - 7) % 12 + 1
     return date(year, month, min(today.day, calendar.monthrange(year, month)[1]))
+
+
+def first_full_month(today: date) -> str:
+    start = cutoff(today)
+    if start.day > 1:
+        year = start.year + (start.month == 12)
+        month = start.month % 12 + 1
+        start = date(year, month, 1)
+    return start.strftime("%Y-%m")
 
 
 def month_in_window(month: str | None, today: date) -> bool:

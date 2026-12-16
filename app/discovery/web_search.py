@@ -150,7 +150,8 @@ def routerai_search(model, budget, task, data, *, query, key, model_id):
     return routerai_documents(budget, [("system", task + " Используй веб-поиск."),
                                        ("user", query)],
                              key=key, model_id=model_id, operation="Search", limit=1200,
-                             options={"plugins": [{"id": "web", "engine": "exa", "max_results": 3}]})
+                             options={"plugins": [{"id": "web", "engine": "exa", "max_results": 3,
+                                                   "search_prompt": task}]})
 
 
 def routerai_fetch(budget, urls, *, key, model_id):

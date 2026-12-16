@@ -4,12 +4,17 @@ from unittest.mock import Mock, patch
 from langchain.tools import tool
 from langchain_core.messages import AIMessage
 
-from app.discovery.collect import collect, collect_categories
+from app.discovery.collect import collect, collect_categories, web_discovery_query
 from app.discovery.domain import Category, Place
 from app.discovery.matching import group_places
 
 
 class CollectionTests(unittest.TestCase):
+    def test_web_query_includes_city_once(self):
+        query = web_discovery_query("Калининград", '"Калининград" рестораны',
+                                    "2026-06-16", "2026-12-16")
+        self.assertEqual(query, "Калининград рестораны открытие с 2026-06-16 по 2026-12-16")
+
     def test_three_autonomous_calls_and_partial_failure(self):
         calls = []
 
@@ -54,6 +59,8 @@ class CollectionTests(unittest.TestCase):
         model = Mock()
         model.bind_tools.return_value.invoke.return_value = AIMessage(content="Два сообщения")
         facts = ReconciledFinding(
+            opening_month=None, confirmed_city=None, opening_quote=None,
+            operating_quote=None, reason=None,
             category="Кафе", independent=True, unresolved_conflict=False,
             opened=date.today(), opening_sources=urls, new_location=True,
             manager=None, role=None, business_contact=None, confirmed_name="Север",
@@ -79,6 +86,8 @@ class CollectionTests(unittest.TestCase):
         urls = ["https://first.example/news", "https://second.example/news"]
         model = Mock()
         facts = ReconciledFinding(
+            opening_month=None, confirmed_city=None, opening_quote=None,
+            operating_quote=None, reason=None,
             category="Кафе", independent=True, unresolved_conflict=False,
             opened=date(2025, 1, 1), opening_sources=urls, new_location=True,
             manager=None, role=None, business_contact=None, confirmed_name="Север",
