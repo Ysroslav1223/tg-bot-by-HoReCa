@@ -10,20 +10,30 @@ from .matching import group_places
 
 class LeadStore(Protocol):
     def prepare(self, groups: list[list[Place]], limit: int) -> Iterable[tuple[UUID, Place]]: ...
-    def finish(self, org: UUID, report: Report | None) -> bool: ...
+    def finish(self, org: UUID, report: Report | None, *, diagnostic=None) -> bool: ...
 
 
 class ResearchError(Exception):
-    """A provider failed while researching one venue."""
+    """Research failed before the venue could be evaluated."""
+
+    def __init__(self, message, *, status="RESEARCH_ERROR"):
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class IncompleteResearch:
+    reason: str
 
 
 @dataclass
 class Discovery:
     store: LeadStore
-    research: Callable[[Place], Report | None]
+    research: Callable[[Place], Report | IncompleteResearch | None]
     today: date
     checked: int = 0
     errors: int = 0
+    diagnostics: bool = False
 
     def run(self, places: Iterable[Place], limit: int) -> Iterator[Report | ResearchError]:
         groups = group_places(places)
@@ -32,9 +42,15 @@ class Discovery:
             try:
                 report = self.research(place)
             except ResearchError as error:
-                self.store.finish(org, None)
+                if self.diagnostics:
+                    self.store.finish(org, None, diagnostic=(error.status, str(error)))
+                else:
+                    self.store.finish(org, None)
                 self.errors += 1
                 yield error
+                continue
+            if isinstance(report, IncompleteResearch):
+                self.store.finish(org, None, diagnostic=("INCOMPLETE", report.reason))
                 continue
             if report and not report.qualifies(self.today):
                 report = None
