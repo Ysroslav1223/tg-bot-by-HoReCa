@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HoReCa Scout · Демонстрация Telegram</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#152c32;background:#f6f7f1;font:18px/1.5 system-ui,sans-serif}
+main,header{width:min(1120px,92%);margin:auto}
+header{display:flex;justify-content:space-between;padding:28px 0;border-bottom:1px solid #c8d6cf}
+main{display:grid;grid-template-columns:1.15fr 1fr;gap:7%;align-items:center;padding:5vh 0}
+a,small{color:#00694f}
+h1{font-size:clamp(36px,4.6vw,68px);line-height:1.05;letter-spacing:-.04em;margin:20px 0}
+p{max-width:48ch}
+button{color:#005d47;background:white;border:1px solid #abc8bd;padding:11px 15px;border-radius:12px;font:inherit;cursor:pointer}
+button:hover{border-color:#00694f;background:#eef9f4}
+button[aria-pressed=true],#run{color:#fff;background:#00694f}
+#options{display:flex;gap:8px;flex-wrap:wrap;margin:25px 0}
+aside{background:#dcebe3;padding:22px;border-radius:24px;min-height:475px;display:flex;flex-direction:column;gap:14px}
+article{background:white;border-radius:16px 16px 16px 3px;padding:17px;font-size:17px}
+#feed{display:grid;gap:12px}
+#status{margin-top:auto;font-size:15px}
+#reset{border:none;background:none;text-decoration:underline}
+@media(max-width:780px){main{display:block}aside{margin-top:24px;min-height:320px}header{font-size:15px}}
+</style>
+<header><strong>HoReCa Scout</strong><a href="agent.html">Как работает агент</a></header>
+<main>
+<section>
+<small>Telegram · Демонстрация на вымышленных данных</small>
+<h1>Какие заведения попадут в подборку?</h1>
+<p>Выберите категории и запустите рассылку дважды. Затем добавьте ещё одну категорию. Посмотрите, какие карточки появятся в чате.</p>
+<div id="options"></div>
+<button id="run">Запустить рассылку</button>
+<button id="reset">Сбросить</button>
+<p>Бот запоминает каждую отправку по паре из номера пользователя и идентификатора заведения. Ручная подборка и рассылка используют общую историю.</p>
+</section>
+<aside aria-label="Пример чата">
+<strong>HoReCa Scout · Калининград</strong>
+<div id="feed"></div>
+<div role="status" id="status"></div>
+</aside>
+</main>
+<script>
+const places=[
+ ["Кафе","Тёплый берег","ул. Примерная, 4","12 ноября"],
+ ["Рестораны","Пятый причал","ул. Учебная, 9","28 октября"],
+ ["Отели","Северный сад","пер. Образцовый, 1","5 ноября"],
+ ["Глэмпинги","Тихие сосны","ул. Лесная, 10","2 сентября"]
+]
+const options=document.querySelector('#options'), feed=document.querySelector('#feed')
+const statusText=document.querySelector('#status'), sent=new Set()
+function reset(){
+ sent.clear()
+ feed.replaceChildren()
+ options.replaceChildren()
+ statusText.textContent="Декабрь 2026 · Бот ждёт первого запуска."
+ places.forEach(([category],i)=>{
+  const button=document.createElement('button')
+  button.textContent=category
+  button.ariaPressed=String(i===0)
+  button.onclick=()=>{
+   if(button.ariaPressed==="true" && options.querySelectorAll('[aria-pressed=true]').length===1){
+    statusText.textContent="Оставьте хотя бы одну категорию."
+    return
+   }
+   button.ariaPressed=String(button.ariaPressed!=="true")
+   statusText.textContent="Категории обновлены."
+  }
+  options.append(button)
+ })
+}
+document.querySelector('#run').onclick=()=>{
+ const before=sent.size
+ places.forEach(([category,name,address,date],i)=>{
+  if(sent.has(i)||options.children[i].ariaPressed!=="true")return
+  sent.add(i)
+  const card=document.createElement('article')
+  card.innerHTML=`<strong>${name}</strong> · ${category}<br>Открытие · ${date} 2026<br>Адрес · ${address}<br><small>В рабочем боте здесь ссылки на источники</small>`
+  feed.append(card)
+ })
+ statusText.textContent=(sent.size===before?"Новых заведений нет. Бот пропустил отправку.":"Новых карточек за этот запуск — "+(sent.size-before)+".")+" Всего в архиве — "+sent.size+"."
+}
+document.querySelector('#reset').onclick=reset
+reset()
+</script>
+</html>
