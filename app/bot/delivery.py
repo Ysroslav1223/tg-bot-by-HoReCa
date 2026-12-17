@@ -3,7 +3,7 @@ import asyncio
 import logging
 from datetime import date
 from html import escape
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 
@@ -49,6 +49,19 @@ def format_card(report: dict) -> str:
                          ("Деловой контакт", info.get("business_contact"))]:
         if value:
             lines.append(f"{label} · {clean(value)}")
+    contacts = report.get("public_contacts") or {}
+    for kind in ("Сотрудничество", "Телефон", "Почта", "Сайт", "Telegram", "ВКонтакте"):
+        if kind not in contacts or (kind == "Телефон" and place.get("phone")):
+            continue
+        item = contacts[kind]
+        value, source_url = item["value"], item["source"]
+        if not source_url.startswith("https://"):
+            continue
+        if value.startswith("https://"):
+            shown = f'<a href="{escape(value)}">{kind}</a>'
+        else:
+            shown = f"{kind} · {clean(value)}"
+        lines.append(f'{shown} · <a href="{escape(source_url)}">источник</a>')
     links = []
     for url in dict.fromkeys(report["sources"]):
         if not isinstance(url, str) or len(url) > 800 or any(c.isspace() for c in url):
@@ -63,6 +76,9 @@ def format_card(report: dict) -> str:
             break
     if not links:
         raise ValueError("Нет ссылки на источник")
+    if not contacts and not place.get("phone") and not info.get("business_contact") and basis:
+        query = quote(" ".join(filter(None, (place["name"], place.get("city"), place.get("address")))))
+        lines.append(f'<a href="https://yandex.ru/maps/?text={query}">Искать контакты на Яндекс Картах</a>')
     source = report.get("contact_source")
     if source and source.startswith(("https://", "http://")):
         links.append(f'<a href="{escape(source)}">Деловой контакт</a>')
@@ -118,10 +134,27 @@ async def history(db, user_id, stats=False):
         count, last = await cursor.fetchone()
         return f"Получено заведений · {count}" + (
             f"\nПоследняя отправка · {last.astimezone(preferences.local_now().tzinfo):%d.%m.%Y}" if last else "")
+    if not (await (await db.execute("SELECT to_regclass('organizations')")).fetchone())[0]:
+        return "Архив пока пуст."
     cursor = await db.execute("""
-        SELECT title, sent_at FROM bot_deliveries WHERE user_id=%s AND sent_at IS NOT NULL
-        ORDER BY sent_at DESC LIMIT 10
+        SELECT d.title, d.sent_at, o.payload FROM bot_deliveries d
+        LEFT JOIN organizations o ON o.id=d.organization_id AND NOT o.demo
+          AND o.status IN ('VERIFIED','PROBABLE')
+        WHERE d.user_id=%s AND d.sent_at IS NOT NULL
+        ORDER BY d.sent_at DESC LIMIT 10
     """, (user_id,))
     zone = preferences.local_now().tzinfo
-    lines = [f"{when.astimezone(zone):%d.%m.%Y} · {escape(name)}" for name, when in await cursor.fetchall()]
+    lines = []
+    for name, when, payload in await cursor.fetchall():
+        line = f"{when.astimezone(zone):%d.%m.%Y} · {escape(name[:100])}"
+        if payload:
+            fields = payload.get("public_contacts") or {}
+            contact = (payload.get("finding") or {}).get("business_contact")
+            source = payload.get("contact_source")
+            for kind in ("Сотрудничество", "Телефон", "Почта", "Telegram", "ВКонтакте", "Сайт"):
+                if not contact and kind in fields:
+                    contact, source = fields[kind]["value"], fields[kind]["source"]
+            if contact and source and source.startswith("https://"):
+                line += f'\n<a href="{escape(source)}">{escape(contact[:100])}</a>'
+        lines.append(line)
     return "Последние отправки\n" + "\n".join(lines) if lines else "Архив пока пуст."

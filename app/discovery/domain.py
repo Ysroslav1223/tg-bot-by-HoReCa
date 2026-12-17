@@ -31,6 +31,7 @@ class Place:
     excerpt: str = ""
     category: Category | None = None
     versions: tuple[dict, ...] = ()
+    business_links: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -91,7 +91,7 @@ async def cycle(bot, scheduled):
     now = preferences.local_now()
     result = await tick(bot, now, scheduled)
     limit = int(os.getenv("CONTACT_LIMIT", "0"))
-    if limit > 0 and result in ("delivered", "finished"):
+    if os.getenv("SCHEDULE_DRIVER") != "n8n" and limit > 0 and result in ("delivered", "finished"):
         async with await AsyncConnection.connect(os.environ["DATABASE_URL"], autocommit=True,
                                                  connect_timeout=5) as db:
             claim = await db.execute("""

@@ -100,6 +100,11 @@ class Integration(unittest.TestCase):
         async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as db:
             await preferences.initialize(db)
             self.assertIn("Лето", await delivery.history(db, 1))
+            await db.execute("""UPDATE organizations SET payload=jsonb_set(payload,'{public_contacts}',%s)
+                                WHERE NOT demo AND status='VERIFIED'""",
+                             (Jsonb({"Почта":{"value":"info@example.org","source":"https://example.org"}}),))
+            self.assertIn("info@example.org", await delivery.history(db, 1))
+            self.assertNotIn("info@example.org", await delivery.history(db, 4))
             self.assertFalse(await preferences.daily(db, set(Category), now.date(), 1))
             reports = await preferences.daily(db, set(Category), now.date(), 3)
             self.assertEqual(len(reports), 1)

@@ -1,5 +1,6 @@
 """Persist the public feed before advancing either pagination cursor."""
 import logging
+import re
 import os
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +17,18 @@ def initialize(db):
     with db.transaction():
         db.execute("SELECT pg_advisory_xact_lock(4802105)")
         db.execute(Path(__file__).with_name("hybrid.sql").read_text(encoding="utf-8"))
+
+
+def early(db, url, stamp, body):
+    if not re.search(r"открываемся|скоро откро|в нов(?:ый|ое|ую) (?:ресторан|кафе|отель|кофейню)", body, re.I):
+        return False
+    if not re.search(r"ресторан|кафе|кофейн|отел|глэмпинг|гостиниц", body, re.I):
+        return False
+    db.execute("""
+        INSERT INTO early_openings VALUES (%s,%s,%s)
+        ON CONFLICT(url) DO UPDATE SET excerpt=excluded.excerpt
+    """, (url, stamp, body[:1000]))
+    return True
 
 
 def sync_channel(db, client, name, since, pages, zone):
@@ -47,7 +60,7 @@ def sync_channel(db, client, name, since, pages, zone):
             for number, stamp, body in rows:
                 if stamp.astimezone(zone).date() < since:
                     continue
-                if possible_opening(body):
+                if not early(db, f"https://t.me/{name}/{number}", stamp, body) and possible_opening(body):
                     db.execute("""
                         INSERT INTO channel_posts VALUES (%s,%s,%s,%s)
                         ON CONFLICT(channel,message_id) DO UPDATE SET body=excluded.body
@@ -74,7 +87,8 @@ def sync_channel(db, client, name, since, pages, zone):
             break
 
 
-def cached_posts(db, since, pages):
+def cached_posts(db, since, pages, city="Калининград"):
+    from .telegram import global_posts
     initialize(db)
     names = channels(os.getenv("TG_CHANNELS", ""))
     if not names:
@@ -99,6 +113,16 @@ def cached_posts(db, since, pages):
     for name, number, stamp, body in rows:
         url = f"https://t.me/{name}/{number}"
         posts[url] = {"url": url, "published": stamp.isoformat(), "text": body}
+    db.execute("DELETE FROM early_openings WHERE published < %s", (since,))
+    for url, post in global_posts(city, since).items():
+        body = post["text"]
+        stamp = datetime.fromisoformat(post["published"])
+        if not since <= stamp.astimezone(zone).date() <= today:
+            continue
+        if not re.search(rf"\b{re.escape(city)}(?:е|а)?\b", body, re.I):
+            continue
+        if not early(db, url, stamp, body) and possible_opening(body):
+            posts.setdefault(url, post)
     if not posts and failed == len(names):
         raise RuntimeError("Нет доступных лент")
     return posts

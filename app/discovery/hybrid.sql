@@ -10,3 +10,11 @@ CREATE TABLE IF NOT EXISTS hybrid_jobs (
     updated_at timestamptz NOT NULL DEFAULT now(), result jsonb,
     PRIMARY KEY(kind,job_key)
 );
+
+CREATE TABLE IF NOT EXISTS early_openings (
+    url text PRIMARY KEY, published timestamptz NOT NULL, excerpt text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS contact_runs (
+    day date NOT NULL, stage text NOT NULL, started_at timestamptz DEFAULT now(),
+    summary jsonb, PRIMARY KEY(day,stage)
+);

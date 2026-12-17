@@ -20,6 +20,10 @@ def save_payload(db, organization_id, payload, timestamp=None):
     if not info.get("manager"):
         row = db.execute("SELECT payload FROM organizations WHERE id=%s", (organization_id,)).fetchone()
         old = row[0] if row else None
+        if old and old.get("public_contacts") and all(
+            old["place"].get(k) == payload["place"].get(k) for k in ("name", "city", "address")
+        ):
+            payload["public_contacts"] = old["public_contacts"]
         if old and old.get("contact_source") and all(
             old["place"].get(k) == payload["place"].get(k) for k in ("name", "city", "address")
         ):
@@ -99,9 +103,9 @@ def initialize(db):
 
 def same_information(left: Place, right: Place) -> bool:
     return (left.source_type, left.name, left.address, left.city, left.phone,
-            left.excerpt, left.published_at, left.category) == (
+            left.excerpt, left.published_at, left.category, tuple(left.business_links)) == (
             right.source_type, right.name, right.address, right.city, right.phone,
-            right.excerpt, right.published_at, right.category)
+            right.excerpt, right.published_at, right.category, tuple(right.business_links))
 
 
 class PostgresLeads:

@@ -22,6 +22,16 @@ def application(bot, scheduled):
                 raise web.HTTPServiceUnavailable() from None
         return web.json_response({"status": status}, status=503 if status == "failed" else 200)
 
+    async def contact_stage(request):
+        from .contact_agent import stage
+        try:
+            result = await asyncio.to_thread(stage, request.match_info["stage"])
+        except Exception as exc:
+            logging.error("Contact workflow failed: %s", type(exc).__name__)
+            raise web.HTTPServiceUnavailable() from None
+        return web.json_response(result)
+
+    app.router.add_post("/contacts/{stage:public|management}", contact_stage)
     app.router.add_post("/daily", trigger)
     return app
 

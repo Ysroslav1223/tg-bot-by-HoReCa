@@ -237,10 +237,9 @@ def collect_local(args, today, db=None):
     posts = {}
     if not args.skip_telegram:
         try:
-            from .telegram import use_previews
-            if db is not None and use_previews():
+            if db is not None:
                 from .feed import cached_posts
-                posts = cached_posts(db, since, args.pages)
+                posts = cached_posts(db, since, args.pages, args.city)
             else:
                 posts = collect_posts(f"{args.city} открытие", since, args.pages)
         except Exception as exc:

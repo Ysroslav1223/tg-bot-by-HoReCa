@@ -21,6 +21,23 @@ def _first_phone(item: dict) -> str:
     return ""
 
 
+def _business_links(item):
+    links = []
+    for group in item.get("contact_groups") or []:
+        for contact in group.get("contacts") or []:
+            kind = contact.get("type")
+            if kind not in {"website", "email", "telegram", "vkontakte", "vk"}:
+                continue
+            value = contact.get("value") or contact.get("text")
+            if isinstance(value, str) and value.strip():
+                value = value.strip()
+                if kind == "email" and not value.startswith("mailto:"):
+                    value = "mailto:" + value
+                if value.startswith(("https://", "mailto:")):
+                    links.append(value)
+    return tuple(dict.fromkeys(links))[:8]
+
+
 def map_category(item: dict) -> Category | None:
     rubrics = item.get("rubrics") or []
     # Only use unmarked rubrics when the entire response item lacks kind markers.
@@ -72,7 +89,8 @@ def candidates(city_id: str, query: str, pages: int, since: date, api_key: str) 
             category = map_category(item)
             if item.get("name") and category is not None:
                 yield Place(str(item["id"]), item["name"], item.get("address_name") or "",
-                            phone=_first_phone(item), city_id=city_id, category=category)
+                            phone=_first_phone(item), city_id=city_id, category=category,
+                            business_links=_business_links(item))
         if len(items) < 10:
             break
         total = result.get("total")

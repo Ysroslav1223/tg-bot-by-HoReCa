@@ -31,6 +31,7 @@ class ContactTests(unittest.TestCase):
                           {"type": "phone", "value": "+74957953796"}]},
         ]})
         self.assertEqual(places[0].phone, "+74957953795")
+        self.assertEqual(places[0].business_links, ("https://example.org",))
 
     def test_missing_and_empty_contacts_keep_card(self):
         places, _ = search({"contact_groups": None}, {"contact_groups": [{"contacts": None}]},

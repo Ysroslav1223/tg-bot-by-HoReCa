@@ -1,0 +1,137 @@
+{
+  "name": "HoReCa · Поиск контактов",
+  "id": "HorecaContactAgent",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kaliningrad"
+  },
+  "nodes": [
+    {
+      "name": "Проверить контакты",
+      "id": "manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -120
+      ],
+      "parameters": {}
+    },
+    {
+      "name": "Каждый день в 08:30",
+      "id": "timer",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        120
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Собрать публичные контакты",
+      "id": "public",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        320,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://scheduler:8090/contacts/public",
+        "options": {
+          "timeout": 1200000
+        }
+      }
+    },
+    {
+      "name": "Поиск руководителей с лимитом",
+      "id": "paid",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        640,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://scheduler:8090/contacts/management",
+        "options": {
+          "timeout": 1200000
+        }
+      }
+    },
+    {
+      "name": "Итоги и токены",
+      "id": "summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return [{json: {public: $('Собрать публичные контакты').first().json, management: $input.first().json}}];"
+      }
+    }
+  ],
+  "connections": {
+    "Проверить контакты": {
+      "main": [
+        [
+          {
+            "node": "Собрать публичные контакты",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Каждый день в 08:30": {
+      "main": [
+        [
+          {
+            "node": "Собрать публичные контакты",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Собрать публичные контакты": {
+      "main": [
+        [
+          {
+            "node": "Поиск руководителей с лимитом",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Поиск руководителей с лимитом": {
+      "main": [
+        [
+          {
+            "node": "Итоги и токены",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

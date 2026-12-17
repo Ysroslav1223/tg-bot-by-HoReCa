@@ -1,9 +1,12 @@
 """Per-run limits and search adapters for OpenAI and DeepSeek."""
 import re
 from dataclasses import dataclass
+from contextvars import ContextVar
 from urllib.parse import urlsplit
 
 import httpx
+
+usage_hook = ContextVar("usage_hook", default=None)
 
 
 class LimitReached(RuntimeError):
@@ -120,6 +123,8 @@ def routerai_documents(budget, messages, *, key, model_id, options, operation, l
             timeout=60,
         )
         response.raise_for_status()
+        if usage_hook.get():
+            usage_hook.get()(response)
         return response.json()
 
     try:
