@@ -26,7 +26,7 @@ def run(args, db, provider=None):
         from functools import partial
         from .discovery.local import collect_local, verify_pair
 
-        places, failures = collect_local(args, today)
+        places, failures = collect_local(args, today, db)
         if args.collect_only:
             return int(bool(failures))
         research = partial(verify_pair, today=today)
@@ -80,7 +80,8 @@ def run(args, db, provider=None):
           file=sys.stderr)
     if not args.demo and args.with_web:
         print(f"Модель: {args.max_calls-budget.calls}, Web Search: {args.max_searches-budget.searches}", file=sys.stderr)
-    return int(bool(discovery.errors or failures))
+    # A partial local collection still leaves usable results for subscribers.
+    return int(bool(discovery.errors or (failures and (args.with_web or not places))))
 
 
 
@@ -93,7 +94,7 @@ def show_diagnostics(db):
         FROM organizations o
         LEFT JOIN LATERAL (
             SELECT v.status,v.explanation FROM verification_results v
-            WHERE v.organization_id=o.id AND v.field_name IN ('discovery','opening_date','opening_month')
+            WHERE v.organization_id=o.id AND v.field_name IN ('discovery','opening_date','opening_month','opening_hint')
             ORDER BY v.verified_at DESC,v.id DESC LIMIT 1
         ) d ON true
         WHERE NOT o.demo
@@ -111,6 +112,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--diagnostics", action="store_true", help="Показать причины последних проверок из БД")
+    mode.add_argument("--contacts", action="store_true", help="Отдельный платный поиск деловых контактов")
     mode.add_argument("--demo", action="store_true")
     mode.add_argument("--city-id", help="ID города в 2ГИС")
     parser.add_argument("--city", help="Название города для поиска заведений")
@@ -122,15 +124,18 @@ def main():
     parser.add_argument("--collect-only", action="store_true", help="Проверить инструменты без БД")
     parser.add_argument("--skip-telegram", action="store_true", help="Пропустить Telegram")
     parser.add_argument("--with-web", action="store_true", help="Прежний режим с платной моделью и веб-поиском")
+    parser.add_argument("--ai-posts", type=int, default=0, help="Лимит платных разборов сложных постов")
     args = parser.parse_args()
+    if args.ai_posts < 0 or (args.ai_posts and (args.with_web or args.collect_only or not args.city_id)):
+        parser.error("--ai-posts требует обычный запуск с БД и неотрицательный лимит")
     if args.pages is None:
         args.pages = 3 if args.with_web else 5
     if min(args.limit, args.pages, args.max_calls, args.max_searches) < 1:
         parser.error("Лимиты должны быть положительными")
-    if (args.demo or args.diagnostics) and args.collect_only:
+    if (args.demo or args.diagnostics or args.contacts) and args.collect_only:
         parser.error("--collect-only требует реальные инструменты")
     provider = None
-    if not args.demo and not args.diagnostics:
+    if args.city_id is not None:
         if not args.city or not args.city.strip():
             parser.error("Укажи --city вместе с --city-id для поиска заведений")
         if not os.getenv("DGIS_API_KEY", "").strip():
@@ -148,6 +153,10 @@ def main():
         if args.collect_only:
             return run(args, None, provider)
         with psycopg.connect(database_url, autocommit=True, connect_timeout=5) as db:
+            if args.contacts:
+                from .discovery.enrich import contacts
+                contacts(db, min(args.limit, args.max_searches, args.max_calls // 2))
+                return 0
             if args.diagnostics:
                 show_diagnostics(db)
                 return 0
@@ -156,7 +165,7 @@ def main():
         parser.error(f"Ошибка PostgreSQL ({type(exc).__name__}). Проверь DATABASE_URL и доступ к базе.")
     except httpx.HTTPError as exc:
         parser.error(f"Ошибка связи с 2ГИС: {type(exc).__name__}")
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
         parser.error(str(exc))
 
 

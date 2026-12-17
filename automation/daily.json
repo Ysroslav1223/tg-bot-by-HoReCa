@@ -1,0 +1,82 @@
+{
+  "name": "HoReCa · Ежедневная обработка",
+  "id": "HorecaDailyLocal",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "manual",
+      "name": "Проверить сейчас",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "timer",
+      "name": "Каждые 5 минут",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "job",
+      "name": "Проверить расписание и обработать день",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        350,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://scheduler:8090/daily",
+        "options": {
+          "timeout": 15000000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Проверить сейчас": {
+      "main": [
+        [
+          {
+            "node": "Проверить расписание и обработать день",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Каждые 5 минут": {
+      "main": [
+        [
+          {
+            "node": "Проверить расписание и обработать день",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

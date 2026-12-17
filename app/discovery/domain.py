@@ -51,11 +51,15 @@ class Report:
     sources: list[str]
     finding: Finding
     probable: bool = False
+    opening_hint: date | None = None
 
     def qualifies(self, today: date) -> bool:
         if self.probable:
             if not (self.finding.category and self.place.name and self.place.address):
                 return False
+            if self.opening_hint and not self.finding.opened and not self.finding.opening_month:
+                return bool(self.finding.new_location and len(set(self.sources)) >= 2
+                            and cutoff(today) <= self.opening_hint <= today)
             if not self.finding.opened and not month_in_window(self.finding.opening_month, today):
                 return False
         if not self.sources or not self.finding.new_location:

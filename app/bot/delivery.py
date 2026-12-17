@@ -16,7 +16,10 @@ def format_card(report: dict) -> str:
     place, info = report["place"], report["finding"]
     if not isinstance(place["name"], str) or not place["name"].strip():
         raise ValueError("Нет названия")
-    if info.get("opened"):
+    hint = report.get("opening_hint") if report.get("probable") else None
+    if hint:
+        opening = f"Дата открытия не установлена. Публикация от {date.fromisoformat(hint):%d.%m.%Y}"
+    elif info.get("opened"):
         opening = date.fromisoformat(info["opened"]).strftime("%d.%m.%Y")
     else:
         year, month = info["opening_month"].split("-")
@@ -27,10 +30,12 @@ def format_card(report: dict) -> str:
         return escape(str(text)[:300])
 
     label = "🟡 Частично подтверждено" if report.get("probable") else "🟢 Подтверждено"
-    if not info.get("opened"):
+    if hint:
+        label = "🟡 Вероятно новое · название и адрес совпали"
+    elif not info.get("opened"):
         opening += " (точный день неизвестен)"
     lines = [label, f"<b>{clean(place['name'])}</b> · {clean(info['category'])}",
-             f"Открытие · {opening}"]
+             opening if hint else f"Открытие · {opening}"]
     for label, value in [("Адрес", place.get("address")), ("Телефон", place.get("phone")),
                          ("Руководитель", info.get("manager")), ("Должность", info.get("role")),
                          ("Деловой контакт", info.get("business_contact"))]:
@@ -50,6 +55,9 @@ def format_card(report: dict) -> str:
             break
     if not links:
         raise ValueError("Нет ссылки на источник")
+    source = report.get("contact_source")
+    if source and source.startswith(("https://", "http://")):
+        links.append(f'<a href="{escape(source)}">Деловой контакт</a>')
     return "\n".join([*lines, "  ·  ".join(links)])
 
 

@@ -16,9 +16,14 @@ log = logging.getLogger(__name__)
 
 
 async def run_agent():
-    args = [sys.executable, "-m", "app.agent", "--city-id", os.environ["AGENT_CITY_ID"],
-            "--city", os.getenv("AGENT_CITY", "Калининград"),
-            "--limit", os.getenv("AGENT_LIMIT", "12")]
+    return await agent_process("--city-id", os.environ["AGENT_CITY_ID"],
+                               "--city", os.getenv("AGENT_CITY", "Калининград"),
+                               "--limit", os.getenv("AGENT_LIMIT", "12"),
+                               "--ai-posts", os.getenv("AI_POST_LIMIT", "0"))
+
+
+async def agent_process(*options):
+    args = [sys.executable, "-m", "app.agent", *options]
     proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.DEVNULL,
                                                stderr=asyncio.subprocess.DEVNULL)
     try:
@@ -42,7 +47,7 @@ async def tick(bot, now, scheduled):
         cursor = await db.execute("SELECT agent_done, finished FROM bot_runs WHERE day=%s", (day,))
         agent_done, finished = await cursor.fetchone()
         if finished:
-            return
+            return "finished"
         if not agent_done and os.getenv("RUN_AGENT") == "1":
             attempt = await db.execute("""
                 UPDATE bot_runs SET attempts=attempts+1 WHERE day=%s AND attempts<2
@@ -53,7 +58,7 @@ async def tick(bot, now, scheduled):
             result = await run_agent()
             if result:
                 log.error("Agent failed with code %s, delivery postponed", result)
-                return
+                return "failed"
             await db.execute("UPDATE bot_runs SET agent_done=true WHERE day=%s", (day,))
         cursor = await db.execute("SELECT user_id FROM user_categories WHERE subscribed_since IS NOT NULL")
         count = 0
@@ -79,15 +84,37 @@ async def tick(bot, now, scheduled):
         if not retry:
             await db.execute("UPDATE bot_runs SET finished=true WHERE day=%s", (day,))
         log.info("Daily delivery %s, sent %d, retry %s", day, count, retry)
+        return "retry" if retry else "delivered"
+
+
+async def cycle(bot, scheduled):
+    now = preferences.local_now()
+    result = await tick(bot, now, scheduled)
+    limit = int(os.getenv("CONTACT_LIMIT", "0"))
+    if limit > 0 and result in ("delivered", "finished"):
+        async with await AsyncConnection.connect(os.environ["DATABASE_URL"], autocommit=True,
+                                                 connect_timeout=5) as db:
+            claim = await db.execute("""
+                UPDATE bot_runs SET contacts_started=true WHERE day=%s AND finished
+                AND NOT contacts_started RETURNING day
+            """, (now.date(),))
+            if await claim.fetchone():
+                code = await agent_process("--contacts", "--limit", str(limit))
+                log.info("Independent contact job exit code %s", code)
+    return result or "idle"
 
 
 async def run(bot):
     scheduled = time.fromisoformat(os.getenv("DAILY_TIME", "09:00"))
     if os.getenv("RUN_AGENT") == "1" and not os.getenv("AGENT_CITY_ID"):
         raise RuntimeError("Укажите AGENT_CITY_ID")
+    if os.getenv("SCHEDULE_DRIVER", "python") == "n8n":
+        from .automation import serve
+        await serve(bot, scheduled)
+        return
     while True:
         try:
-            await tick(bot, preferences.local_now(), scheduled)
+            await cycle(bot, scheduled)
         except (Error, TimeoutError, OSError) as exc:
             log.error("Scheduled job failed (%s)", type(exc).__name__)
         await asyncio.sleep(60)

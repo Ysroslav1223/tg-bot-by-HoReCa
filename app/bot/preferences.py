@@ -27,7 +27,8 @@ async def initialize(db: AsyncConnection):
             CREATE TABLE IF NOT EXISTS bot_runs (
                 day date PRIMARY KEY, agent_done boolean NOT NULL DEFAULT false,
                 attempts integer NOT NULL DEFAULT 0, finished boolean NOT NULL DEFAULT false
-            )
+            );
+            ALTER TABLE bot_runs ADD COLUMN IF NOT EXISTS contacts_started boolean NOT NULL DEFAULT false
         """)
 
 
@@ -75,7 +76,8 @@ async def daily(db, choices, today: date, user_id=None, since=None):
                           WHERE d.user_id=%s AND d.organization_id=o.id)
     '''
     params = [local_now().tzinfo.key, since or today, today, [item.value for item in choices],
-              cutoff(today).isoformat(), today.isoformat(), first_full_month(today), today.strftime("%Y-%m")]
+              cutoff(today).isoformat(), today.isoformat(), first_full_month(today), today.strftime("%Y-%m"),
+              cutoff(today).isoformat(), today.isoformat()]
     if user_id is not None:
         params.append(user_id)
     rows = await db.execute("""
@@ -86,14 +88,24 @@ async def daily(db, choices, today: date, user_id=None, since=None):
           AND category = payload #>> '{finding,category}'
           AND (payload #>> '{finding,opened}' BETWEEN %s AND %s
                OR (payload #>> '{finding,opened}' IS NULL
-                   AND payload #>> '{finding,opening_month}' BETWEEN %s AND %s))
+                   AND payload #>> '{finding,opening_month}' BETWEEN %s AND %s)
+               OR (status='PROBABLE' AND payload #>> '{finding,opened}' IS NULL
+                   AND payload #>> '{finding,opening_month}' IS NULL
+                   AND payload->>'opening_hint' BETWEEN %s AND %s))
           AND payload #>> '{finding,new_location}' = 'true'
     """ + exclusion + " ORDER BY last_verified_at DESC, id", params)
     records = []
     for org, payload, status in await rows.fetchall():
         if status == "PROBABLE":
             info = payload["finding"]
-            if not info.get("opened") and not month_in_window(info.get("opening_month"), today):
+            if payload.get("opening_hint"):
+                try:
+                    hint = date.fromisoformat(payload["opening_hint"])
+                except (TypeError, ValueError):
+                    continue
+                if not cutoff(today) <= hint <= today or len(payload.get("sources", [])) < 2:
+                    continue
+            elif not info.get("opened") and not month_in_window(info.get("opening_month"), today):
                 continue
         records.append((org, dict(payload, probable=status == "PROBABLE")))
     return records if user_id is not None else [payload for _, payload in records]

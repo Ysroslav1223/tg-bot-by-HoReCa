@@ -127,6 +127,8 @@ def verify_pair(place, today):
     if len({c.id for c in cards}) > 1:
         return ReviewOutcome.CONFLICT
     matches = {}
+    hints = []
+    identified = False
     for post in posts:
         if post.get("city") and normalized(post["city"]) != normalized(card.city):
             continue
@@ -134,13 +136,29 @@ def verify_pair(place, today):
         if not re.fullmatch(r"https://t\.me/\w+/\d+", url):
             continue
         for snippet in evidence(card, post["excerpt"]):
+            identified = True
             period = opening_period(snippet, post.get("published_at"))
-            matches[period] = (url, snippet)
+            if period:
+                matches[period] = (url, snippet)
+            elif not re.search(r"\b(?:19|20)\d{2}\b|год[ау]? назад|лет назад|юбиле|в прошлом|недел[ьи] назад", snippet, re.I):
+                try:
+                    published = datetime.fromisoformat(post["published_at"])
+                except (KeyError, ValueError, TypeError):
+                    continue
+                day = published.astimezone(ZoneInfo(os.getenv("BOT_TIMEZONE", "Europe/Kaliningrad"))).date()
+                if published.tzinfo and cutoff(today) <= day <= today:
+                    hints.append((day, url, snippet))
+            else:
+                continue
+    if not matches and hints:
+        day, url, snippet = min(hints)
+        info = Finding(None, True, None, None, None, card.category)
+        return Report(card, snippet, [url, f"https://2gis.ru/firm/{card.id}"], info,
+                      probable=True, opening_hint=day)
+    if not matches and identified:
+        return IncompleteResearch(MATCHED, "LOCATION_MATCH")
     if not matches:
         return IncompleteResearch("Нет сообщения об открытии с тем же названием и адресом.")
-    matches.pop(None, None)
-    if not matches:
-        return IncompleteResearch(MATCHED, "LOCATION_MATCH")
     if len({key[:7] for key in matches}) != 1 or sum(len(k) == 10 for k in matches) > 1:
         return ReviewOutcome.CONFLICT
     period = max(matches)
@@ -152,7 +170,7 @@ def verify_pair(place, today):
     return Report(card, snippet, [url, f"https://2gis.ru/firm/{card.id}"], info)
 
 
-def collect_local(args, today):
+def collect_local(args, today, db=None):
     since = cutoff(today)
     cards, failures = {}, []
     queries = [args.query] if args.query else [c.value for c in Category]
@@ -165,7 +183,12 @@ def collect_local(args, today):
     posts = {}
     if not args.skip_telegram:
         try:
-            posts = collect_posts(f"{args.city} открытие", since, args.pages)
+            from .telegram import use_previews
+            if db is not None and use_previews():
+                from .feed import cached_posts
+                posts = cached_posts(db, since, args.pages)
+            else:
+                posts = collect_posts(f"{args.city} открытие", since, args.pages)
         except Exception as exc:
             failures.append(f"Telegram: {type(exc).__name__}")
     # A channel can mention a venue missing from the first category pages.
@@ -196,7 +219,15 @@ def collect_local(args, today):
                                     source_type="TELEGRAM", source_url=url, category=card.category,
                                     published_at=post["published"], excerpt=snippet))
     print(f"2ГИС: {len(cards)}, Telegram: {len(posts)}, совпадений: {len(linked)}. "
-          "Вызовов модели и веб-поиска: 0.", file=sys.stderr)
+          "Веб-поиск отключён.", file=sys.stderr)
+    extra = []
+    limit = getattr(args, "ai_posts", 0)
+    if db is not None and limit and posts:
+        from .enrich import resolve_posts
+        try:
+            extra = resolve_posts(db, args, posts, linked, min(limit, args.max_calls))
+        except Exception as exc:
+            print(f"ИИ недоступен: {type(exc).__name__}", file=sys.stderr)
     for failure in failures:
         print(failure, file=sys.stderr)
-    return [*cards.values(), *linked], failures
+    return [*cards.values(), *linked, *extra], failures

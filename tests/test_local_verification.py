@@ -35,8 +35,9 @@ class LocalVerification(unittest.TestCase):
 
     def test_post_date_is_not_opening_date(self):
         result = verify(TEXT.replace("Сегодня ", ""))
-        self.assertIsInstance(result, IncompleteResearch)
-        self.assertEqual(result.status, "LOCATION_MATCH")
+        self.assertTrue(result.probable and result.qualifies(TODAY))
+        self.assertIsNone(result.finding.opened)
+        self.assertEqual(result.opening_hint, date(2026, 8, 6))
 
     def test_explicit_and_conflicting_dates(self):
         report = verify(TEXT.replace("Сегодня", "В июле 2026 года"))
@@ -70,7 +71,7 @@ class LocalVerification(unittest.TestCase):
 
     def test_unrelated_date(self):
         article = TEXT.replace("Сегодня открылось", "Открылось").replace("📍", "Вечеринка 1 августа 2026. 📍")
-        self.assertEqual(verify(article).status, "LOCATION_MATCH")
+        self.assertIsInstance(verify(article), IncompleteResearch)
 
     @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "requires TEST_DATABASE_URL")
     def test_persistence_priority_and_repeat(self):
@@ -85,9 +86,9 @@ class LocalVerification(unittest.TestCase):
             other = replace(CARD, id="43", name="Другое кафе", address="Мира 2")
             post = replace(CARD, id=URL, source_type="TELEGRAM", source_url=URL,
                            excerpt=TEXT.replace("Сегодня ", ""), published_at="2026-08-06T14:00:00Z")
-            self.assertFalse(list(engine.run([other, CARD, post], 1)))
+            self.assertTrue(list(engine.run([other, CARD, post], 1))[0].probable)
             self.assertEqual(db.execute("SELECT status FROM verification_results").fetchone()[0],
-                             "LOCATION_MATCH")
+                             "PROBABLE")
             update = replace(post, id=URL+"1", source_url=URL+"1", excerpt=TEXT)
             self.assertEqual(len(list(engine.run([CARD, update], 1))), 1)
             self.assertFalse(list(engine.run([CARD, update], 1)))

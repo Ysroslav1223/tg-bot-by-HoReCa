@@ -16,6 +16,16 @@ def serialize(report: Report) -> str:
 
 def save_payload(db, organization_id, payload, timestamp=None):
     info = payload["finding"]
+    # Preserve previously sourced contacts only for the same branch.
+    if not info.get("manager"):
+        row = db.execute("SELECT payload FROM organizations WHERE id=%s", (organization_id,)).fetchone()
+        old = row[0] if row else None
+        if old and old.get("contact_source") and all(
+            old["place"].get(k) == payload["place"].get(k) for k in ("name", "city", "address")
+        ):
+            payload["contact_source"] = old["contact_source"]
+            for field in ("manager", "role", "business_contact"):
+                info[field] = old["finding"].get(field)
     probable = payload.get("probable", False)
     place = payload["place"]
     db.execute("""
@@ -39,8 +49,9 @@ def save_payload(db, organization_id, payload, timestamp=None):
         INSERT INTO verification_results
             (organization_id, field_name, selected_value, status, explanation, source_ids, verified_at)
         VALUES (%s,%s,%s,%s,%s,%s,coalesce(%s,now()))
-    """, (organization_id, "opening_date" if info["opened"] else "opening_month",
-          Jsonb(info["opened"] or info.get("opening_month")), "PROBABLE" if probable else "CONFIRMED",
+    """, (organization_id, "opening_hint" if payload.get("opening_hint") else
+          ("opening_date" if info["opened"] else "opening_month"),
+          Jsonb(info["opened"] or info.get("opening_month") or payload.get("opening_hint")), "PROBABLE" if probable else "CONFIRMED",
           payload.get("evidence", ""), source_ids, timestamp))
     if info.get("manager") and info.get("role"):
         # The report does not yet attribute a contact to an individual URL.
