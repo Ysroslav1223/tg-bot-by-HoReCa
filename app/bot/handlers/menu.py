@@ -1,6 +1,7 @@
 import logging
 import re
 from html import escape
+from datetime import time
 import os
 
 from aiogram import F, Router
@@ -9,7 +10,7 @@ from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import CallbackQuery, Message
 from psycopg import AsyncConnection, Error
 
-from app.bot import delivery, keyboards, preferences, texts
+from app.bot import delivery, digest, keyboards, preferences, texts
 from app.bot.callbacks import MenuCb
 from app.discovery.domain import Category, cutoff
 
@@ -37,7 +38,7 @@ def candidate_view(rows, offset, category=None):
 
 async def display(message, text, markup, *, edit):
     if not edit:
-        return await message.answer(text, reply_markup=markup)
+        return await message.answer(text, reply_markup=markup, disable_web_page_preview=True)
     try:
         await message.edit_text(text, reply_markup=markup, disable_web_page_preview=True)
     except TelegramBadRequest as exc:
@@ -69,11 +70,55 @@ async def open_section(message: Message, user_id: int, action: str, *, edit: boo
         return await message.answer(texts.WELCOME, reply_markup=keyboards.main_menu())
     if action == "find":
         return await display(message, "Выберите категорию заведения.", keyboards.browse(), edit=edit)
+    zone = os.getenv("BOT_TIMEZONE", "Europe/Kaliningrad")
+    zone = "Калининград" if zone == "Europe/Kaliningrad" else escape(zone)
+    if action == "clock":
+        return await display(message, f"🕒 Выберите час · {zone}\nСбор начинается в {os.getenv('SEARCH_TIME', '00:00')}. На подготовку оставляем час. Если поиск затянется, сводка придёт после него.",
+                             keyboards.clock(), edit=edit)
+    if re.fullmatch(r"hour_([01][0-9]|2[0-3])", action):
+        hour = action[-2:]
+        return await display(message, f"Час · {hour}\nВыберите время или диапазон минут.",
+                             keyboards.clock(hour), edit=edit)
+    if re.fullmatch(r"min_([01][0-9]|2[0-3])[0-5]", action):
+        return await display(message, f"Выберите точное время · {zone}",
+                             keyboards.clock(action[-3:-1], action[-1]), edit=edit)
+    if action.startswith("at_") and not re.fullmatch(r"at_([01][0-9]|2[0-3])[0-5][0-9]", action):
+        return
     url = os.getenv("DATABASE_URL")
     if not url:
         return await message.answer(texts.DB_ERROR)
     try:
         async with await AsyncConnection.connect(url, connect_timeout=5) as db:
+            if action.startswith("digest_"):
+                match = re.fullmatch(r"digest_([0-9]{1,18})_(summary|all|contacts)_([0-9]{1,8})", action)
+                if not match:
+                    return
+                key, mode, page = match.groups()
+                day, cards = await digest.load(db, user_id, int(key))
+                await db.commit()
+                if not cards:
+                    return await display(message, "Подборка недоступна." if int(key) else
+                                         "За сегодня по вашим категориям пока нет заведений.",
+                                         None, edit=edit)
+                return await display(message, *digest.view(int(key), day, cards, mode, int(page)), edit=edit)
+            if action.startswith("preview_"):
+                page = action.removeprefix("preview_")
+                if not re.fullmatch(r"[0-9]{1,8}", page):
+                    return await message.answer("Откройте /menu")
+                choices = await preferences.selected(db, user_id)
+                reports = await preferences.daily(db, choices, preferences.local_now().date())
+                pending = await preferences.candidates(db, 0)
+                await db.commit()
+                index = min(int(page), max(0, len(reports) - 1))
+                text = "🔍 Кандидаты · за сегодня по вашим категориям пока нет готовых карточек."
+                if reports:
+                    try:
+                        text = (f"🔍 Кандидаты · сегодня · {index + 1} из {len(reports)}\n\n"
+                                + delivery.format_card(reports[index]))
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        text = "Не удалось показать эту карточку."
+                markup = keyboards.card_page(None, index, len(reports), pending[0][3] if pending else 0)
+                return await display(message, text, markup, edit=edit)
             if action.startswith("show_"):
                 name, _, page = action.removeprefix("show_").partition("_")
                 category = Category.__members__.get(name)
@@ -108,11 +153,31 @@ async def open_section(message: Message, user_id: int, action: str, *, edit: boo
             elif action in ("archive", "stats"):
                 text = await delivery.history(db, user_id, action == "stats")
                 return await message.answer(text, reply_markup=keyboards.main_menu())
-            elif action in ("broadcast", "enable", "disable"):
+            elif action in ("broadcast", "enable", "disable") or action.startswith("at_"):
+                now = preferences.local_now()
+                if action.startswith("at_"):
+                    chosen = time(int(action[3:5]), int(action[5:]))
+                    if chosen.hour < preferences.first_hour():
+                        return await display(message, "Это время занято сбором данных. Выберите более поздний час или минуты.",
+                                             keyboards.clock(), edit=edit)
+                    await preferences.set_time(db, user_id, chosen, now)
+                was_enabled = await preferences.subscription(db, user_id)
                 enabled = await preferences.subscription(db, user_id, action)
+                when = await preferences.delivery_time(db, user_id)
+                if action == "enable" and not was_enabled and when <= now.time():
+                    await db.execute("UPDATE user_categories SET checked_on=%s WHERE user_id=%s",
+                                     (now.date(), user_id))
                 state = "включена" if enabled else "выключена"
-                text = f"Ежедневная рассылка {state}.\nКатегории · " + ", ".join(
-                    c.value for c in Category if c in choices)
+                text = (f"🔔 <b>Ежедневная рассылка {state}</b>\n\n"
+                        f"🕒 {when:%H:%M} · {zone}\n"
+                        "Категории · " + ", ".join(c.value for c in Category if c in choices)
+                        + "\n\nОдна сводка в день, если есть новые заведения.")
+                if action.startswith("at_"):
+                    text += "\n\n✅ Время сохранено."
+                    if not enabled:
+                        text += " Нажмите «Включить», чтобы получать сводки."
+                    elif when <= now.time():
+                        text += " Выбранное время уже прошло. Следующая проверка завтра."
                 markup = keyboards.broadcast(bool(enabled))
             else:
                 text = "Выберите категории. Изменения сохраняются сразу."

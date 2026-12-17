@@ -19,7 +19,7 @@
     },
     {
       "id": "timer",
-      "name": "Каждые 5 минут",
+      "name": "Каждую минуту",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [
@@ -31,7 +31,7 @@
           "interval": [
             {
               "field": "minutes",
-              "minutesInterval": 5
+              "minutesInterval": 1
             }
           ]
         }
@@ -67,7 +67,7 @@
         ]
       ]
     },
-    "Каждые 5 минут": {
+    "Каждую минуту": {
       "main": [
         [
           {

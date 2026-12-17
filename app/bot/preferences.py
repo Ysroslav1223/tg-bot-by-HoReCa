@@ -1,5 +1,5 @@
 import os
-from datetime import date, datetime
+from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
@@ -19,10 +19,17 @@ async def initialize(db: AsyncConnection):
                 user_id BIGINT PRIMARY KEY, categories TEXT[] NOT NULL
             );
             ALTER TABLE user_categories ADD COLUMN IF NOT EXISTS subscribed_since date;
+            ALTER TABLE user_categories ADD COLUMN IF NOT EXISTS notify_at time;
+            ALTER TABLE user_categories ADD COLUMN IF NOT EXISTS checked_on date;
             CREATE TABLE IF NOT EXISTS bot_deliveries (
                 user_id bigint NOT NULL, organization_id uuid NOT NULL,
                 title text NOT NULL, reserved_at timestamptz NOT NULL DEFAULT now(),
                 sent_at timestamptz, PRIMARY KEY(user_id, organization_id)
+            );
+            CREATE TABLE IF NOT EXISTS bot_digests (
+                id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                user_id bigint NOT NULL, day date NOT NULL, cards jsonb NOT NULL,
+                UNIQUE(user_id, day)
             );
             CREATE TABLE IF NOT EXISTS bot_runs (
                 day date PRIMARY KEY, agent_done boolean NOT NULL DEFAULT false,
@@ -54,6 +61,25 @@ async def save(db, user_id, choices):
         INSERT INTO user_categories (user_id, categories) VALUES (%s, %s)
         ON CONFLICT (user_id) DO UPDATE SET categories = EXCLUDED.categories
     """, (user_id, [item.value for item in Category if item in choices]))
+
+
+def first_hour():
+    search = time.fromisoformat(os.getenv("SEARCH_TIME", "00:00"))
+    return search.hour + 1 + int(bool(search.minute or search.second))
+
+
+async def delivery_time(db, user_id, default=None):
+    row = await (await db.execute("SELECT notify_at FROM user_categories WHERE user_id=%s",
+                                  (user_id,))).fetchone()
+    return row[0] or default or time.fromisoformat(os.getenv("DAILY_TIME", "09:00"))
+
+
+async def set_time(db, user_id, chosen, now):
+    # A past choice applies tomorrow. A later choice may reopen an empty check.
+    await db.execute("""
+        UPDATE user_categories SET notify_at=%s,
+            checked_on=CASE WHEN %s THEN %s::date ELSE NULL END WHERE user_id=%s
+    """, (chosen, chosen <= now.time(), now.date(), user_id))
 
 
 async def subscription(db, user_id, action=None):

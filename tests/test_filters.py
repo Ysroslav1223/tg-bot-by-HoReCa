@@ -22,6 +22,7 @@ class Filters(unittest.TestCase):
         async with await AsyncConnection.connect(os.environ["TEST_DATABASE_URL"]) as db:
             async with db.transaction(force_rollback=True):
                 await db.execute("""
+                    SET LOCAL search_path TO pg_temp;
                     CREATE TEMP TABLE organizations AS
                     SELECT id,name,NULL::text AS category,'Мира' AS address,'NEW' AS status,
                            false AS demo,now() AS created_at

@@ -90,6 +90,7 @@ class Integration(unittest.TestCase):
             try:
                 with patch.dict(os.environ, DATABASE_URL=dsn, RUN_AGENT="1"):
                     await self.check_delivery(dsn)
+                    await self.check_digest(dsn)
                     await self.check_dispatcher()
             finally:
                 await admin.execute(f"DROP SCHEMA {schema} CASCADE")
@@ -159,6 +160,56 @@ class Integration(unittest.TestCase):
                 await delivery.deliver(db, 7, reports, AsyncMock(side_effect=blocked), automatic=True)
             self.assertIsNone(await preferences.subscription(db, 7))
 
+    async def check_digest(self, dsn):
+        from app.bot import digest
+        from app.bot.handlers.menu import open_section
+        today = preferences.local_now().date()
+        async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as db:
+            await preferences.save(db, 81, {Category.CAFE})
+            await preferences.subscription(db, 81, "enable")
+            batch = [(uuid4(), sample(today)) for _ in range(8)]
+            for i, (_, card) in enumerate(batch):
+                card["place"]["name"] = f"Кафе {i}"
+                card["probable"] = i != 0
+                if i < 5:
+                    card["place"]["phone"] = "123"
+            send = AsyncMock()
+            self.assertEqual(await delivery.deliver(db, 81, batch, send, automatic=True), 1)
+            self.assertEqual(await delivery.deliver(db, 81, batch, send, automatic=True), 0)
+            send.assert_awaited_once()
+            summary = send.await_args.args[0]
+            self.assertIn("Кафе · 8", summary)
+            self.assertIn("С контактами · 5", summary)
+            self.assertIn("Требуют уточнения · 7", summary)
+            buttons = send.await_args.kwargs["reply_markup"].inline_keyboard
+            msg = Mock(edit_text=AsyncMock(), answer=AsyncMock())
+
+            async def click(button):
+                self.assertLessEqual(len(button.callback_data.encode()), 64)
+                action = MenuCb.unpack(button.callback_data).action
+                await open_section(msg, 81, action, edit=True)
+                args = msg.edit_text.await_args
+                return args.args[0], args.kwargs["reply_markup"].inline_keyboard
+
+            text, rows = await click(buttons[0][0])
+            self.assertIn("1 из 8", text)
+            text, rows = await click(rows[0][0])
+            self.assertIn("Кафе 1", text)
+            text, rows = await click(rows[-1][0])
+            self.assertEqual(summary, text)
+            text, rows = await click(buttons[1][0])
+            self.assertIn("1 из 5", text)
+            msg.answer.assert_not_awaited()
+            key = int(MenuCb.unpack(buttons[0][0].callback_data).action.split("_")[1])
+            self.assertEqual(await digest.load(db, 82, key), (None, []))
+            self.assertIn("заведений · 8", await delivery.history(db, 81, True))
+            await preferences.save(db, 82, {Category.CAFE})
+            await preferences.subscription(db, 82, "enable")
+            error = TelegramRetryAfter(method=SendMessage(chat_id=82, text="x"), message="limit", retry_after=1)
+            with self.assertRaises(TelegramRetryAfter):
+                await delivery.deliver(db, 82, batch, AsyncMock(side_effect=error), automatic=True)
+            self.assertEqual(await delivery.deliver(db, 82, batch, AsyncMock(), automatic=True), 1)
+
     async def check_dispatcher(self):
         # Exercise Aiogram routing, filters and bound Message methods without Telegram I/O.
         dispatcher = create_dispatcher()
@@ -177,6 +228,13 @@ class Integration(unittest.TestCase):
             labels = [button.text for row in start.reply_markup.keyboard for button in row]
             self.assertEqual(labels, ["🔎 По категориям", "⚙️ Мои категории",
                                       "🔔 Рассылка", "🔍 Найденные кандидаты"])
+            await dispatcher.feed_update(bot, Update.model_validate({
+                "update_id": 5, "message": {**message, "text": "/test_notification"}
+            }))
+            test = bot.session.await_args.args[1]
+            self.assertEqual(test.chat_id, 80)
+            self.assertIn("Тестовая подборка", test.text)
+            self.assertIn("Новые заведения", test.text)
             for label, expected in zip(labels, ["Выберите категорию", "Выберите категории",
                                                 "Ежедневная рассылка", "Кандидаты"]):
                 await dispatcher.feed_update(bot, Update.model_validate({
@@ -196,6 +254,14 @@ class Integration(unittest.TestCase):
                 return bot.session.await_args.args[1]
 
             self.assertEqual((await click("home")).reply_markup, start.reply_markup)
+            with patch.dict(os.environ, SEARCH_TIME="00:00"):
+                self.assertIn("Выберите час", (await click("clock")).text)
+                self.assertIn("07", (await click("hour_07")).text)
+                self.assertIn("точное время", (await click("min_073")).text)
+                self.assertIn("07:37", (await click("at_0737")).text)
+                self.assertIn("07:37", (await click("broadcast")).text)
+                self.assertIn("занято", (await click("at_0030")).text)
+                self.assertIn("07:37", (await click("broadcast")).text)
             await click("find")
             card = await click("show_CAFE")
             self.assertIn("&lt;Лето&gt;", card.text)

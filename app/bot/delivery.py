@@ -101,7 +101,10 @@ async def show_cards(reports, send):
     return sent
 
 
-async def deliver(db, user_id, reports, send, *, automatic=False):
+async def deliver(db, user_id, reports, send, *, automatic=False, day=None, due_at=None):
+    if automatic:
+        from .digest import send_daily
+        return await send_daily(db, user_id, reports, send, day or preferences.local_now().date(), due_at)
     sent = 0
     for org, report in reports:
         try:
@@ -112,12 +115,6 @@ async def deliver(db, user_id, reports, send, *, automatic=False):
         if sent:
             await asyncio.sleep(1.05)
         async with db.transaction():
-            if automatic:
-                choices = await preferences.selected(db, user_id)
-                if not await preferences.subscription(db, user_id):
-                    break
-                if report["finding"]["category"] not in choices:
-                    continue
             reserved = await db.execute("""
                 INSERT INTO bot_deliveries(user_id,organization_id,title) VALUES (%s,%s,%s)
                 ON CONFLICT DO NOTHING RETURNING organization_id

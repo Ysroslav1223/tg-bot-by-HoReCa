@@ -19,28 +19,6 @@
       "parameters": {}
     },
     {
-      "name": "Каждый день в 08:30",
-      "id": "timer",
-      "type": "n8n-nodes-base.scheduleTrigger",
-      "typeVersion": 1.2,
-      "position": [
-        0,
-        120
-      ],
-      "parameters": {
-        "rule": {
-          "interval": [
-            {
-              "field": "days",
-              "daysInterval": 1,
-              "triggerAtHour": 8,
-              "triggerAtMinute": 30
-            }
-          ]
-        }
-      }
-    },
-    {
       "name": "Собрать публичные контакты",
       "id": "public",
       "type": "n8n-nodes-base.httpRequest",
@@ -90,17 +68,6 @@
   ],
   "connections": {
     "Проверить контакты": {
-      "main": [
-        [
-          {
-            "node": "Собрать публичные контакты",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Каждый день в 08:30": {
       "main": [
         [
           {
