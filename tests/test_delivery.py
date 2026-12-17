@@ -59,6 +59,27 @@ class Interaction(unittest.IsolatedAsyncioTestCase):
             self.assertIn("пока нет", message.edit_text.await_args.args[0])
             message.answer.assert_not_awaited()
 
+    def test_digest_without_emoji(self):
+        from app.bot import digest
+        day = preferences.local_now().date()
+        cards = []
+        for category in Category:
+            report = sample(day)
+            report["finding"]["category"] = category.value
+            report["place"]["phone"] = "123"
+            report["probable"] = category == Category.CAFE
+            cards.append(digest.entry(report))
+        for key in (0, 42):
+            for mode in ("summary", "all", "contacts"):
+                for index in range(len(cards)):
+                    text, markup = digest.view(key, day, cards, mode, index)
+                    labels = " ".join(b.text for row in markup.inline_keyboard for b in row)
+                    self.assertNotRegex(text + labels, "[🧪🔔🍽☕🏨🏕🟢🟡📞]")
+                    if mode == "summary":
+                        self.assertIn("Рестораны · 1", text)
+                    else:
+                        self.assertIn("подтверждено", text.lower())
+
     def test_card(self):
         text = delivery.format_card(sample(preferences.local_now().date()))
         self.assertIn("&lt;Лето&gt;", text)

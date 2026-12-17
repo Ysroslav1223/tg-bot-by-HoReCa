@@ -28,20 +28,20 @@ def view(key, day, cards, mode="summary", index=0):
     def button(title, section, page=0):
         kb.button(text=title, callback_data=MenuCb(action=f"digest_{key}_{section}_{page}"))
 
-    prefix = "🧪 Тестовая подборка\n" if not key else ""
+    prefix = "Тестовая подборка\n" if not key else ""
     contacts = [c for c in cards if c["contact"]]
     if mode == "summary" or (mode == "contacts" and not contacts):
         counts = Counter(c["category"] for c in cards)
         probable = sum(c["probable"] for c in cards)
         cities = {c["city"] for c in cards if c["city"]}
         city = " · " + escape(next(iter(cities))[:80]) if len(cities) == 1 else ""
-        lines = ["🔔 <b>Новые заведения HoReCa</b>", f"{day:%d.%m.%Y}{city}", "",
+        lines = ["<b>Новые заведения HoReCa</b>", f"{day:%d.%m.%Y}{city}", "",
                  f"<b>Найдено заведений · {len(cards)}</b>"]
-        for icon, cat in zip(("🍽", "☕", "🏨", "🏕"), Category):
+        for cat in Category:
             if counts[cat.value]:
-                lines.append(f"{icon} {cat.value} · {counts[cat.value]}")
-        lines.extend(["", f"🟢 Подтверждено · {len(cards)-probable}",
-                      f"🟡 Требуют уточнения · {probable}", f"📞 С контактами · {len(contacts)}"])
+                lines.append(f"{cat.value} · {counts[cat.value]}")
+        lines.extend(["", f"Подтверждено · {len(cards)-probable}",
+                      f"Требуют уточнения · {probable}", f"С контактами · {len(contacts)}"])
         button(f"Посмотреть все · {len(cards)}", "all")
         if contacts:
             button(f"Только с контактами · {len(contacts)}", "contacts")
@@ -50,11 +50,13 @@ def view(key, day, cards, mode="summary", index=0):
     selected = contacts if mode == "contacts" else cards
     index = min(index, len(selected)-1)
     label = "С контактами" if mode == "contacts" else "Все заведения"
-    text = f"{label} · {index+1} из {len(selected)}\n\n" + selected[index]["text"]
+    # Saved cards and menu previews include a coloured status marker.
+    body = selected[index]["text"].removeprefix("🟢 ").removeprefix("🟡 ")
+    text = f"{label} · {index+1} из {len(selected)}\n\n" + body
     if index:
-        button("← Назад", mode, index-1)
+        button("Назад", mode, index-1)
     if index+1 < len(selected):
-        button("Далее →", mode, index+1)
+        button("Далее", mode, index+1)
     button("К сводке", "summary")
     kb.adjust(2 if 0 < index < len(selected)-1 else 1, 1)
     return prefix + text, kb.as_markup()

@@ -147,7 +147,7 @@ class Night(unittest.TestCase):
                 method = bot.session.await_args.args[1]
                 self.assertIsInstance(method, SendMessage)
                 self.assertEqual(method.chat_id, 80)
-                self.assertTrue(method.text.startswith("🔔"))
+                self.assertTrue(method.text.startswith("<b>Новые заведения HoReCa</b>"))
                 self.assertIn("Найдено заведений · 1", method.text)
                 self.assertEqual(method.reply_markup.inline_keyboard[0][0].text, "Посмотреть все · 1")
                 print(method.text)
