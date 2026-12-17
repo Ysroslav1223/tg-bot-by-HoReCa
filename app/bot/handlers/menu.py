@@ -11,7 +11,7 @@ from psycopg import AsyncConnection, Error
 
 from app.bot import delivery, keyboards, preferences, texts
 from app.bot.callbacks import MenuCb
-from app.discovery.domain import Category
+from app.discovery.domain import Category, cutoff
 
 router = Router(name="menu")
 log = logging.getLogger(__name__)
@@ -82,8 +82,11 @@ async def open_section(message: Message, user_id: int, action: str, *, edit: boo
                 return await display(message, *candidate_view(rows, int(page), target), edit=edit)
             choices = await preferences.selected(db, user_id)
             if category or action == "today":
-                reports = await preferences.daily(db, {category} if category else choices,
-                                                  preferences.local_now().date(), user_id)
+                today = preferences.local_now().date()
+                reports = await preferences.daily(
+                    db, {category} if category else choices, today,
+                    since=cutoff(today) if category else today,
+                )
                 pending = await preferences.candidates(db, 0, category) if category else []
             elif action in ("archive", "stats"):
                 text = await delivery.history(db, user_id, action == "stats")
@@ -108,12 +111,12 @@ async def open_section(message: Message, user_id: int, action: str, *, edit: boo
                 markup = keyboards.categories(choices)
             await db.commit()
             if category or action == "today":
-                sent = await delivery.deliver(db, user_id, reports, message.answer)
+                sent = await delivery.show_cards(reports, message.answer)
                 if pending:
                     text, markup = candidate_view(pending, 0, category)
                     await message.answer(text, reply_markup=markup)
                 elif not sent:
-                    await message.answer("За сегодня новых заведений по этому фильтру пока нет.",
+                    await message.answer("По этому фильтру актуальных заведений пока нет.",
                                          reply_markup=keyboards.main_menu())
                 return
         await display(message, text, markup, edit=edit)

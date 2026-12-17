@@ -85,6 +85,22 @@ def format_card(report: dict) -> str:
     return "\n".join([*lines, "  ·  ".join(links)])
 
 
+async def show_cards(reports, send):
+    """Manual browsing never reserves a delivery or changes subscription history."""
+    sent = 0
+    for report in reports:
+        try:
+            text = format_card(report)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            log.warning("Invalid report in category preview")
+            continue
+        if sent:
+            await asyncio.sleep(1.05)
+        await send(text, disable_web_page_preview=True)
+        sent += 1
+    return sent
+
+
 async def deliver(db, user_id, reports, send, *, automatic=False):
     sent = 0
     for org, report in reports:
