@@ -1,4 +1,5 @@
 import logging
+import re
 from html import escape
 import os
 
@@ -17,14 +18,20 @@ log = logging.getLogger(__name__)
 
 
 def candidate_view(rows, offset, category=None):
-    labels = {"NEW": "ожидает проверки", "INCOMPLETE": "мало данных",
+    labels = {"LOCATION_MATCH": "2ГИС и Telegram совпали, дата не установлена",
+              "NEW": "ожидает проверки", "INCOMPLETE": "мало данных",
               "RESEARCHING": "на проверке", "CONFLICT": "есть противоречия"}
     title = category.value if category else "Кандидаты"
     lines = [f"🔍 {title} · {rows[0][3] if rows else 0}",
              "⚠️ Открытие пока не подтверждено."]
-    for i, (name, address, status, _) in enumerate(rows[:5], offset + 1):
+    for i, (name, address, status, _, *links) in enumerate(rows[:5], offset + 1):
         lines.append(f"{i}. {escape(name[:100])} · {labels[status]}\n"
                      f"{escape((address or 'Адрес неизвестен')[:150])}")
+        if status == "LOCATION_MATCH" and links:
+            map_id, post = links
+            if (re.fullmatch(r"[0-9]+", map_id or "")
+                    and re.fullmatch(r"https://t\.me/[a-zA-Z0-9_]+/[0-9]+", post or "")):
+                lines[-1] += f'\n<a href="https://2gis.ru/firm/{map_id}">2ГИС</a> · <a href="{post}">Публикация</a>'
     return "\n\n".join(lines), keyboards.candidate_page(offset, len(rows) > 5, category)
 
 

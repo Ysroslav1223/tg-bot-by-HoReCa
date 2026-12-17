@@ -95,8 +95,13 @@ def read_channels(client, names, since, pages):
         start = len(results)
         for _ in range(pages):
             try:
-                response = client.get(f"https://t.me/s/{channel}",
-                                      params={"before": before} if before else {})
+                url = f"https://t.me/s/{channel}"
+                params = {"before": before} if before else {}
+                try:
+                    response = client.get(url, params=params)
+                except httpx.TimeoutException:
+                    log.warning("@%s: тайм-аут, повторяю загрузку страницы", channel)
+                    response = client.get(url, params=params)
                 response.raise_for_status()
                 posts, cursor = parse_page(response.text, channel)
             except (httpx.HTTPError, ValueError) as exc:

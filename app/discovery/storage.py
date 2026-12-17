@@ -187,13 +187,15 @@ class PostgresLeads:
             """, (list(changed),))
 
             # Process unseen candidates before retries so failures cannot exhaust every run.
+            paired = [org for org in changed if
+                      {"DGIS", "TELEGRAM"} <= {r.source_type for r in previous[org]}]
             jobs = self.db.execute("""
                 SELECT id,payload FROM organizations
                 WHERE id=ANY(%s) AND (status IN ('NEW','INCOMPLETE') OR
                     (status='RESEARCHING' AND updated_at < now() - interval '1 hour'))
-                ORDER BY (status='NEW') DESC, updated_at, array_position(%s::uuid[], id)
+                ORDER BY (id = ANY(%s)) DESC, (status='NEW') DESC, updated_at, array_position(%s::uuid[], id)
                 LIMIT %s FOR UPDATE
-            """, (list(candidates), list(candidates), limit))
+            """, (list(candidates), paired, list(candidates), limit))
             for org, payload in jobs:
                 versions = [asdict(item) for item in previous.get(org, [])]
                 versions.sort(key=lambda item: json.dumps(item, sort_keys=True))

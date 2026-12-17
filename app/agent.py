@@ -22,6 +22,14 @@ def run(args, db, provider=None):
     if args.demo:
         places = demo_places()
         research = demo_report
+    elif not args.with_web:
+        from functools import partial
+        from .discovery.local import collect_local, verify_pair
+
+        places, failures = collect_local(args, today)
+        if args.collect_only:
+            return int(bool(failures))
+        research = partial(verify_pair, today=today)
     else:
         from .discovery.collect import collect_categories, discovery_tools
         from .discovery.research import build_graph
@@ -70,7 +78,7 @@ def run(args, db, provider=None):
             count += 1
     print(f"Проверено: {discovery.checked}, новых: {count}, ошибок: {discovery.errors}",
           file=sys.stderr)
-    if not args.demo:
+    if not args.demo and args.with_web:
         print(f"Модель: {args.max_calls-budget.calls}, Web Search: {args.max_searches-budget.searches}", file=sys.stderr)
     return int(bool(discovery.errors or failures))
 
@@ -105,28 +113,32 @@ def main():
     mode.add_argument("--diagnostics", action="store_true", help="Показать причины последних проверок из БД")
     mode.add_argument("--demo", action="store_true")
     mode.add_argument("--city-id", help="ID города в 2ГИС")
-    parser.add_argument("--city", help="Название города для поиска по трём источникам")
+    parser.add_argument("--city", help="Название города для поиска заведений")
     parser.add_argument("--query", help="Ограничить поиск одним запросом. По умолчанию все категории")
     parser.add_argument("--limit", type=int, default=4)
-    parser.add_argument("--pages", type=int, default=3)
+    parser.add_argument("--pages", type=int, default=None)
     parser.add_argument("--max-calls", type=int, default=40)
     parser.add_argument("--max-searches", type=int, default=12)
     parser.add_argument("--collect-only", action="store_true", help="Проверить инструменты без БД")
-    parser.add_argument("--skip-telegram", action="store_true", help="Прогон по картам и интернету")
+    parser.add_argument("--skip-telegram", action="store_true", help="Пропустить Telegram")
+    parser.add_argument("--with-web", action="store_true", help="Прежний режим с платной моделью и веб-поиском")
     args = parser.parse_args()
+    if args.pages is None:
+        args.pages = 3 if args.with_web else 5
     if min(args.limit, args.pages, args.max_calls, args.max_searches) < 1:
         parser.error("Лимиты должны быть положительными")
     if (args.demo or args.diagnostics) and args.collect_only:
         parser.error("--collect-only требует реальные инструменты")
     provider = None
     if not args.demo and not args.diagnostics:
-        from .discovery.providers import Provider
         if not args.city or not args.city.strip():
-            parser.error("Укажи --city вместе с --city-id для поиска по трём источникам")
+            parser.error("Укажи --city вместе с --city-id для поиска заведений")
         if not os.getenv("DGIS_API_KEY", "").strip():
             parser.error("Укажи DGIS_API_KEY в .env")
         try:
-            provider = Provider.from_env()
+            if args.with_web:
+                from .discovery.providers import Provider
+                provider = Provider.from_env()
         except ValueError as exc:
             parser.error(str(exc))
     database_url = os.getenv("DATABASE_URL")

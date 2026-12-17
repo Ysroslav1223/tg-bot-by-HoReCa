@@ -62,6 +62,16 @@ class PublicChannels(unittest.TestCase):
         self.assertEqual(posts[URL]["text"], "В Калининграде открылось кафе «Волна» Мира, 10")
         self.assertEqual(posts[URL]["published"], "2026-07-14T22:30:00+00:00")
 
+    def test_timeout_retry(self):
+        client = Mock()
+        client.get.side_effect = [
+            httpx.ConnectTimeout("timeout"),
+            httpx.Response(200, text=message(20, BODY), request=httpx.Request("GET", URL)),
+        ]
+        with self.assertLogs("app.discovery.telegram_public", level="WARNING"):
+            self.assertIn(URL, read_channels(client, ["city_news"], SINCE, 1))
+        self.assertEqual(client.get.call_count, 2)
+
     def test_inaccessible_channel_is_not_empty_success(self):
         with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, text="login"))) as client:
             with self.assertLogs("app.discovery.telegram_public"), self.assertRaises(RuntimeError):

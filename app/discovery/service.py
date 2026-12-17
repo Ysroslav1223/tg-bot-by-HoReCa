@@ -24,6 +24,7 @@ class ResearchError(Exception):
 @dataclass(frozen=True)
 class IncompleteResearch:
     reason: str
+    status: str = "INCOMPLETE"
 
 
 @dataclass
@@ -50,7 +51,7 @@ class Discovery:
                 yield error
                 continue
             if isinstance(report, IncompleteResearch):
-                self.store.finish(org, None, diagnostic=("INCOMPLETE", report.reason))
+                self.store.finish(org, None, diagnostic=(report.status, report.reason))
                 continue
             if isinstance(report, Report) and not report.qualifies(self.today):
                 facts = report.finding
