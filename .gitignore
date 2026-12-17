@@ -1,4 +1,9 @@
 .env
+.env.*
+!.env.example
+*.dump
+*.session*
+backups/
 data/*.db
 __pycache__/
 *.pyc
@@ -6,3 +11,4 @@ __pycache__/
 .venv/
 
 .idea/
+horeca-scout.tar
