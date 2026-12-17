@@ -3,7 +3,7 @@ import re
 from html import escape
 import os
 
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import CallbackQuery, Message
@@ -35,12 +35,19 @@ def candidate_view(rows, offset, category=None):
     return "\n\n".join(lines), keyboards.candidate_page(offset, len(rows) > 5, category)
 
 
-async def display(message, text, markup):
+async def display(message, text, markup, *, edit):
+    if not edit:
+        return await message.answer(text, reply_markup=markup)
     try:
         await message.edit_text(text, reply_markup=markup)
     except TelegramBadRequest as exc:
         if "message is not modified" not in exc.message:
             raise
+
+
+@router.message(F.chat.type == ChatType.PRIVATE, F.text.in_(keyboards.MENU_ACTIONS))
+async def main_action(message: Message) -> None:
+    await open_section(message, message.from_user.id, keyboards.MENU_ACTIONS[message.text], edit=False)
 
 
 @router.callback_query(MenuCb.filter())
@@ -52,12 +59,15 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
         await call.answer("Откройте /menu в личном чате с ботом.")
         return
     await call.answer()
+    await open_section(message, call.from_user.id, action, edit=True)
+
+
+async def open_section(message: Message, user_id: int, action: str, *, edit: bool) -> None:
     if action == "home":
-        return await display(message, texts.WELCOME, keyboards.main_menu())
+        return await message.answer(texts.WELCOME, reply_markup=keyboards.main_menu())
     if action == "find":
-        return await display(message, "Выберите категорию заведения.", keyboards.browse())
+        return await display(message, "Выберите категорию заведения.", keyboards.browse(), edit=edit)
     category = Category.__members__.get(action.removeprefix("show_")) if action.startswith("show_") else None
-    user_id = call.from_user.id
     url = os.getenv("DATABASE_URL")
     if not url:
         return await message.answer(texts.DB_ERROR)
@@ -69,7 +79,7 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
                 if (key and not target) or not (page.isascii() and page.isdigit() and len(page) <= 8):
                     return await message.answer("Откройте /menu")
                 rows = await preferences.candidates(db, int(page), target)
-                return await display(message, *candidate_view(rows, int(page), target))
+                return await display(message, *candidate_view(rows, int(page), target), edit=edit)
             choices = await preferences.selected(db, user_id)
             if category or action == "today":
                 reports = await preferences.daily(db, {category} if category else choices,
@@ -77,7 +87,7 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
                 pending = await preferences.candidates(db, 0, category) if category else []
             elif action in ("archive", "stats"):
                 text = await delivery.history(db, user_id, action == "stats")
-                markup = keyboards.main_menu()
+                return await message.answer(text, reply_markup=keyboards.main_menu())
             elif action in ("broadcast", "enable", "disable"):
                 enabled = await preferences.subscription(db, user_id, action)
                 state = "включена" if enabled else "выключена"
@@ -106,7 +116,7 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
                     await message.answer("За сегодня новых заведений по этому фильтру пока нет.",
                                          reply_markup=keyboards.main_menu())
                 return
-        await display(message, text, markup)
+        await display(message, text, markup, edit=edit)
     except Error as exc:
         log.error("Database failure %s", type(exc).__name__)
         await message.answer(texts.DB_ERROR)

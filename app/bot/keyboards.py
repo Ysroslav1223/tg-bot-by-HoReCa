@@ -1,23 +1,29 @@
 from __future__ import annotations
 
-from aiogram.types import InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from app.bot.callbacks import MenuCb
 from app.discovery.domain import Category
 
 
-def main_menu() -> InlineKeyboardMarkup:
-    b = InlineKeyboardBuilder()
-    b.button(text="🔎 По категориям", callback_data=MenuCb(action="find"))
-    b.button(text="📋 Сегодняшняя подборка", callback_data=MenuCb(action="today"))
-    b.button(text="📁 Архив", callback_data=MenuCb(action="archive"))
-    b.button(text="📊 Статистика", callback_data=MenuCb(action="stats"))
-    b.button(text="⚙️ Мои категории", callback_data=MenuCb(action="settings"))
-    b.button(text="🔔 Рассылка", callback_data=MenuCb(action="broadcast"))
-    b.button(text="🔍 Найденные кандидаты", callback_data=MenuCb(action="candidates_0"))
-    b.adjust(1, 1, 2, 2, 1)
-    return b.as_markup()
+MENU_ACTIONS = {
+    "🔎 По категориям": "find",
+    "⚙️ Мои категории": "settings",
+    "🔔 Рассылка": "broadcast",
+    "🔍 Найденные кандидаты": "candidates_0",
+}
+
+
+def main_menu() -> ReplyKeyboardMarkup:
+    browse_button, settings, subscription, candidates = [
+        KeyboardButton(text=label) for label in MENU_ACTIONS
+    ]
+    return ReplyKeyboardMarkup(
+        keyboard=[[browse_button], [settings, subscription], [candidates]],
+        resize_keyboard=True,
+        is_persistent=True,
+    )
 
 
 def candidate_page(offset, more, category=None):

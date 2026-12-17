@@ -142,9 +142,20 @@ class Integration(unittest.TestCase):
             }))
             start = bot.session.await_args.args[1]
             self.assertIsInstance(start, SendMessage)
-            self.assertEqual(len(start.reply_markup.inline_keyboard), 5)
-            self.assertEqual(start.reply_markup.inline_keyboard[-1][0].callback_data,
-                             MenuCb(action="candidates_0").pack())
+            self.assertTrue(start.text.startswith("<b>HoReCa Scout · Калининград</b>"))
+            self.assertTrue(start.reply_markup.is_persistent)
+            labels = [button.text for row in start.reply_markup.keyboard for button in row]
+            self.assertEqual(labels, ["🔎 По категориям", "⚙️ Мои категории",
+                                      "🔔 Рассылка", "🔍 Найденные кандидаты"])
+            for label, expected in zip(labels, ["Выберите категорию", "Выберите категории",
+                                                "Ежедневная рассылка", "Кандидаты"]):
+                await dispatcher.feed_update(bot, Update.model_validate({
+                    "update_id": 3, "message": {**message, "text": label}
+                }))
+                section = bot.session.await_args.args[1]
+                self.assertIsInstance(section, SendMessage)
+                self.assertIn(expected, section.text)
+                self.assertTrue(section.reply_markup.inline_keyboard)
 
             async def click(action):
                 callback = {"id": "q", "from": user, "chat_instance": "chat",
@@ -154,6 +165,7 @@ class Integration(unittest.TestCase):
                 }))
                 return bot.session.await_args.args[1]
 
+            self.assertEqual((await click("home")).reply_markup, start.reply_markup)
             await click("find")
             card = await click("show_CAFE")
             self.assertIn("&lt;Лето&gt;", card.text)

@@ -78,7 +78,8 @@ class Access(unittest.IsolatedAsyncioTestCase):
     async def test_private_candidates_without_registration(self):
         message = Mock(spec=Message, chat=Mock(type="private"), answer=AsyncMock(), edit_text=AsyncMock())
         await cmd_start(message)
-        self.assertIn("candidates_0", str(message.answer.await_args.kwargs["reply_markup"]))
+        rows = message.answer.await_args.kwargs["reply_markup"].keyboard
+        self.assertIn("🔍 Найденные кандидаты", [button.text for row in rows for button in row])
         call = Mock(message=message, answer=AsyncMock())
         with patch("app.bot.handlers.menu.AsyncConnection.connect", return_value=AsyncMock()), \
                 patch("app.bot.preferences.candidates", return_value=[("Север", "Мира 1", "NEW", 1)]):
