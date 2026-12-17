@@ -26,6 +26,23 @@ def main_menu() -> ReplyKeyboardMarkup:
     )
 
 
+def card_page(category: Category, index: int, total: int, pending: int = 0):
+    builder = InlineKeyboardBuilder()
+    prefix = f"show_{category.name}_"
+    if index > 0:
+        builder.button(text="← Назад", callback_data=MenuCb(action=f"{prefix}{index-1}"))
+    if total > 1:
+        builder.button(text=f"{index+1} / {total}", callback_data=MenuCb(action="position"))
+    if index + 1 < total:
+        builder.button(text="Далее →", callback_data=MenuCb(action=f"{prefix}{index+1}"))
+    if pending:
+        builder.button(text=f"Кандидаты · {pending}", callback_data=MenuCb(action=f"candidates_{category.name}_0"))
+    builder.button(text="К категориям", callback_data=MenuCb(action="find"))
+    navigation = 1 + (index > 0) + (index + 1 < total)
+    builder.adjust(navigation if total > 1 else 1, 1)
+    return builder.as_markup()
+
+
 def candidate_page(offset, more, category=None):
     b = InlineKeyboardBuilder()
     prefix = f"candidates_{category.name}_" if category else "candidates_"

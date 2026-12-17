@@ -39,7 +39,7 @@ async def display(message, text, markup, *, edit):
     if not edit:
         return await message.answer(text, reply_markup=markup)
     try:
-        await message.edit_text(text, reply_markup=markup)
+        await message.edit_text(text, reply_markup=markup, disable_web_page_preview=True)
     except TelegramBadRequest as exc:
         if "message is not modified" not in exc.message:
             raise
@@ -59,6 +59,8 @@ async def menu(call: CallbackQuery, callback_data: MenuCb) -> None:
         await call.answer("Откройте /menu в личном чате с ботом.")
         return
     await call.answer()
+    if action == "position":
+        return
     await open_section(message, call.from_user.id, action, edit=True)
 
 
@@ -67,12 +69,32 @@ async def open_section(message: Message, user_id: int, action: str, *, edit: boo
         return await message.answer(texts.WELCOME, reply_markup=keyboards.main_menu())
     if action == "find":
         return await display(message, "Выберите категорию заведения.", keyboards.browse(), edit=edit)
-    category = Category.__members__.get(action.removeprefix("show_")) if action.startswith("show_") else None
     url = os.getenv("DATABASE_URL")
     if not url:
         return await message.answer(texts.DB_ERROR)
     try:
         async with await AsyncConnection.connect(url, connect_timeout=5) as db:
+            if action.startswith("show_"):
+                name, _, page = action.removeprefix("show_").partition("_")
+                category = Category.__members__.get(name)
+                if not category or (page and not re.fullmatch(r"[0-9]{1,8}", page)):
+                    return await message.answer("Откройте /menu")
+                today = preferences.local_now().date()
+                reports = await preferences.daily(db, {category}, today, since=cutoff(today))
+                pending = await preferences.candidates(db, 0, category)
+                await db.commit()
+                if not reports and pending:
+                    return await display(message, *candidate_view(pending, 0, category), edit=edit)
+                index = min(int(page or 0), max(0, len(reports) - 1))
+                markup = keyboards.card_page(category, index, len(reports), pending[0][3] if pending else 0)
+                text = f"{category.value} · актуальных заведений пока нет."
+                if reports:
+                    try:
+                        text = delivery.format_card(reports[index])
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        log.warning("Invalid card in %s at %s", name, index)
+                        text = "Не удалось показать эту карточку."
+                return await display(message, text, markup, edit=edit)
             if action.startswith("candidates_"):
                 key, _, page = action.removeprefix("candidates_").rpartition("_")
                 target = Category.__members__.get(key)
@@ -81,13 +103,8 @@ async def open_section(message: Message, user_id: int, action: str, *, edit: boo
                 rows = await preferences.candidates(db, int(page), target)
                 return await display(message, *candidate_view(rows, int(page), target), edit=edit)
             choices = await preferences.selected(db, user_id)
-            if category or action == "today":
-                today = preferences.local_now().date()
-                reports = await preferences.daily(
-                    db, {category} if category else choices, today,
-                    since=cutoff(today) if category else today,
-                )
-                pending = await preferences.candidates(db, 0, category) if category else []
+            if action == "today":
+                reports = await preferences.daily(db, choices, preferences.local_now().date())
             elif action in ("archive", "stats"):
                 text = await delivery.history(db, user_id, action == "stats")
                 return await message.answer(text, reply_markup=keyboards.main_menu())
@@ -110,12 +127,9 @@ async def open_section(message: Message, user_id: int, action: str, *, edit: boo
                 await preferences.save(db, user_id, choices)
                 markup = keyboards.categories(choices)
             await db.commit()
-            if category or action == "today":
+            if action == "today":
                 sent = await delivery.show_cards(reports, message.answer)
-                if pending:
-                    text, markup = candidate_view(pending, 0, category)
-                    await message.answer(text, reply_markup=markup)
-                elif not sent:
+                if not sent:
                     await message.answer("По этому фильтру актуальных заведений пока нет.",
                                          reply_markup=keyboards.main_menu())
                 return

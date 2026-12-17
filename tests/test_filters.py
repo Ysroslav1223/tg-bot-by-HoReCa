@@ -98,7 +98,7 @@ class CategoryButtons(unittest.IsolatedAsyncioTestCase):
         from app.bot.handlers.menu import menu
 
         button = next(b for row in keyboards.browse().inline_keyboard for b in row if b.text == "Кафе")
-        call = Mock(message=Mock(spec=Message), answer=AsyncMock())
+        call = Mock(message=Mock(spec=Message, edit_text=AsyncMock()), answer=AsyncMock())
         call.message.chat = Mock(type="private")
         call.message.answer = AsyncMock()
         with patch.dict(os.environ, {"DATABASE_URL": "test"}), \
@@ -109,8 +109,8 @@ class CategoryButtons(unittest.IsolatedAsyncioTestCase):
             await menu(call, MenuCb.unpack(button.callback_data))
         self.assertEqual(daily.await_args.args[1], {Category.CAFE})
         self.assertEqual(pending.await_args.args[2], Category.CAFE)
-        call.message.answer.assert_awaited_once()
-        self.assertIn("Север", call.message.answer.await_args.args[0])
+        call.message.answer.assert_not_awaited()
+        self.assertIn("Север", call.message.edit_text.await_args.args[0])
 
     def test_candidate_pagination_keeps_category(self):
         from app.bot.keyboards import candidate_page

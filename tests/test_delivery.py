@@ -29,6 +29,36 @@ def sample(day):
 
 
 class Interaction(unittest.IsolatedAsyncioTestCase):
+    async def test_category_paging_edits_one_message(self):
+        message = Mock(spec=Message, chat=Mock(type="private"), answer=AsyncMock(), edit_text=AsyncMock())
+        call = Mock(message=message, answer=AsyncMock())
+        cards = [sample(preferences.local_now().date()) for _ in range(3)]
+        for index, card in enumerate(cards):
+            card["place"]["name"] = f"Кафе {index}"
+
+        async def open_page(action, index):
+            await menu(call, MenuCb(action=action))
+            args = message.edit_text.await_args
+            self.assertIn(f"Кафе {index}", args.args[0])
+            rows = args.kwargs["reply_markup"].inline_keyboard
+            self.assertIn(f"{index+1} / 3", [b.text for b in rows[0]])
+            return {b.text: MenuCb.unpack(b.callback_data).action for row in rows for b in row}
+
+        with patch.dict(os.environ, DATABASE_URL="test"), patch.object(
+                psycopg.AsyncConnection, "connect", AsyncMock(return_value=AsyncMock())), patch.object(
+                preferences, "daily", AsyncMock(return_value=cards)), patch.object(
+                preferences, "candidates", AsyncMock(return_value=[])):
+            first = await open_page("show_CAFE", 0)
+            self.assertNotIn("← Назад", first)
+            middle = await open_page(first["Далее →"], 1)
+            last = await open_page(middle["Далее →"], 2)
+            self.assertNotIn("Далее →", last)
+            await open_page(last["← Назад"], 1)
+            cards.clear()
+            await menu(call, MenuCb(action="show_CAFE"))
+            self.assertIn("пока нет", message.edit_text.await_args.args[0])
+            message.answer.assert_not_awaited()
+
     def test_card(self):
         text = delivery.format_card(sample(preferences.local_now().date()))
         self.assertIn("&lt;Лето&gt;", text)
