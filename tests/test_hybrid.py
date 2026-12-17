@@ -124,7 +124,11 @@ class HybridStorage(unittest.TestCase):
         args = Mock(city_id="123", city="Калининград")
         with patch.dict(os.environ, DGIS_API_KEY="test"):
             for _ in range(2):
-                result = resolve_posts(self.db, args, {url: post}, [], 1)
+                result = resolve_posts(self.db, args, {url: post}, [], 1, date(2026, 6, 17))
                 self.assertEqual(len(result), 2)
+            maps.assert_called_once_with("123", "Север", 1, date(2026, 6, 17), "test")
+            maps.return_value = []
+            result = resolve_posts(self.db, args, {url: post}, [], 1, date(2026, 6, 18))
+            self.assertEqual(result, [mention])
+            self.assertEqual(maps.call_args.args[3], date(2026, 6, 18))
         extract.assert_called_once()
-        maps.assert_called_once()

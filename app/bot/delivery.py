@@ -16,8 +16,12 @@ def format_card(report: dict) -> str:
     place, info = report["place"], report["finding"]
     if not isinstance(place["name"], str) or not place["name"].strip():
         raise ValueError("Нет названия")
-    hint = report.get("opening_hint") if report.get("probable") else None
-    if hint:
+    basis = report.get("basis")
+    hint = report.get("opening_hint")
+    if basis == "DGIS":
+        start = date.fromisoformat(report["map_since"])
+        opening = f"По фильтру 2ГИС с {start:%d.%m.%Y}. Точная дата неизвестна."
+    elif hint:
         opening = f"Дата открытия не установлена. Публикация от {date.fromisoformat(hint):%d.%m.%Y}"
     elif info.get("opened"):
         opening = date.fromisoformat(info["opened"]).strftime("%d.%m.%Y")
@@ -30,12 +34,16 @@ def format_card(report: dict) -> str:
         return escape(str(text)[:300])
 
     label = "🟡 Частично подтверждено" if report.get("probable") else "🟢 Подтверждено"
-    if hint:
+    if basis:
+        label = {"DGIS": "🟡 Новое по данным 2ГИС",
+                 "TELEGRAM": "🟡 Новое по данным Telegram",
+                 "BOTH": "🟢 Подтверждено двумя источниками"}[basis]
+    elif hint:
         label = "🟡 Вероятно новое · название и адрес совпали"
     elif not info.get("opened"):
         opening += " (точный день неизвестен)"
     lines = [label, f"<b>{clean(place['name'])}</b> · {clean(info['category'])}",
-             opening if hint else f"Открытие · {opening}"]
+             opening if hint or basis == "DGIS" else f"Открытие · {opening}"]
     for label, value in [("Адрес", place.get("address")), ("Телефон", place.get("phone")),
                          ("Руководитель", info.get("manager")), ("Должность", info.get("role")),
                          ("Деловой контакт", info.get("business_contact"))]:

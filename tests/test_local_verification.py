@@ -25,6 +25,36 @@ def verify(*texts):
 
 
 class LocalVerification(unittest.TestCase):
+    def test_single_sources(self):
+        from app.bot.delivery import format_card
+        from app.discovery.local import public_mentions
+        import json
+        from app.discovery.storage import serialize
+        m = verify_pair(replace(CARD, versions=(asdict(CARD),)), TODAY, current_maps={"42"})
+        self.assertTrue(m.probable and m.qualifies(TODAY))
+        self.assertFalse(m.qualifies(date(2026, 12, 18)))
+        self.assertIn("Новое по данным 2ГИС", format_card(json.loads(serialize(m))))
+        post = {"published": "2026-08-06T14:00:00Z", "text": TEXT.replace("Сегодня ", "")}
+        mention, = public_mentions(URL, post, CARD.city)
+        p = replace(mention, versions=(asdict(mention), asdict(CARD)))
+        t = verify_pair(p, TODAY, current_maps=set())
+        self.assertTrue(t.probable and t.qualifies(TODAY))
+        self.assertEqual(t.sources, [URL])
+        self.assertIn("Новое по данным Telegram", format_card(json.loads(serialize(t))))
+        self.assertIsNone(t.finding.opened)
+        self.assertFalse(t.qualifies(date(2027, 2, 7)))
+        self.assertEqual(verify(TEXT.replace("Сегодня", "5 января 2026")), ReviewOutcome.CONFLICT)
+        for text in [TEXT.replace("Калининград", "Куликово"), TEXT.replace("открылось", "откроется")]:
+            self.assertFalse(list(public_mentions(URL, dict(post, text=text), CARD.city)))
+
+    def test_new_tenant(self):
+        from app.discovery.local import public_mentions
+        post = {"published": "2026-08-06T14:00:00Z",
+                "text": "Недавно прекратил работу ресторан «Гастроли», но закрыт он был недолго — "
+                        "на его месте уже открылась рёберная «Пахнет жареным». 📍Калининград, ул. Мира, 27"}
+        self.assertEqual([m.name for m in public_mentions(URL, post, CARD.city)], ["Пахнет жареным"])
+        self.assertFalse(list(evidence(replace(CARD, name="Гастроли", address="Мира 27"), post["text"])))
+
     def test_digest(self):
         article = "Открылось кафе «А». 📍Калининград, Ленина, 10 " + TEXT
         article += " Открылся ресторан «Б». 📍Калининград, Мира, 5"
@@ -35,7 +65,8 @@ class LocalVerification(unittest.TestCase):
 
     def test_post_date_is_not_opening_date(self):
         result = verify(TEXT.replace("Сегодня ", ""))
-        self.assertTrue(result.probable and result.qualifies(TODAY))
+        self.assertFalse(result.probable)
+        self.assertTrue(result.qualifies(TODAY))
         self.assertIsNone(result.finding.opened)
         self.assertEqual(result.opening_hint, date(2026, 8, 6))
 
@@ -68,6 +99,10 @@ class LocalVerification(unittest.TestCase):
         self.assertEqual(places[1].source_url, URL)
         posts.assert_called_once()
         self.assertEqual(maps.call_count, 4)
+        posts.return_value[URL]["text"] = TEXT.replace("ТОНÉТ", "Север")
+        collect_local(args, TODAY)
+        maps.assert_called_with("1", "Север", 1, date(2026, 6, 17), "test")
+        self.assertTrue(all(c.args[3] == date(2026, 6, 17) for c in maps.call_args_list))
 
     def test_unrelated_date(self):
         article = TEXT.replace("Сегодня открылось", "Открылось").replace("📍", "Вечеринка 1 августа 2026. 📍")
@@ -86,9 +121,9 @@ class LocalVerification(unittest.TestCase):
             other = replace(CARD, id="43", name="Другое кафе", address="Мира 2")
             post = replace(CARD, id=URL, source_type="TELEGRAM", source_url=URL,
                            excerpt=TEXT.replace("Сегодня ", ""), published_at="2026-08-06T14:00:00Z")
-            self.assertTrue(list(engine.run([other, CARD, post], 1))[0].probable)
+            self.assertEqual(list(engine.run([other, CARD, post], 1))[0].basis, "BOTH")
             self.assertEqual(db.execute("SELECT status FROM verification_results").fetchone()[0],
-                             "PROBABLE")
+                             "CONFIRMED")
             update = replace(post, id=URL+"1", source_url=URL+"1", excerpt=TEXT)
             self.assertEqual(len(list(engine.run([CARD, update], 1))), 1)
             self.assertFalse(list(engine.run([CARD, update], 1)))

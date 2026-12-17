@@ -49,9 +49,9 @@ def save_payload(db, organization_id, payload, timestamp=None):
         INSERT INTO verification_results
             (organization_id, field_name, selected_value, status, explanation, source_ids, verified_at)
         VALUES (%s,%s,%s,%s,%s,%s,coalesce(%s,now()))
-    """, (organization_id, "opening_hint" if payload.get("opening_hint") else
+    """, (organization_id, "map_since" if payload.get("basis") == "DGIS" else "opening_hint" if payload.get("opening_hint") else
           ("opening_date" if info["opened"] else "opening_month"),
-          Jsonb(info["opened"] or info.get("opening_month") or payload.get("opening_hint")), "PROBABLE" if probable else "CONFIRMED",
+          Jsonb(info["opened"] or info.get("opening_month") or payload.get("opening_hint") or payload.get("map_since")), "PROBABLE" if probable else "CONFIRMED",
           payload.get("evidence", ""), source_ids, timestamp))
     if info.get("manager") and info.get("role"):
         # The report does not yet attribute a contact to an individual URL.
@@ -105,7 +105,8 @@ def same_information(left: Place, right: Place) -> bool:
 
 
 class PostgresLeads:
-    def __init__(self, db: psycopg.Connection, *, demo: bool):
+    def __init__(self, db: psycopg.Connection, *, demo: bool, refresh_since=None):
+        self.refresh_since = refresh_since
         self.db = db
         self.demo = demo
         initialize(db)
@@ -196,6 +197,17 @@ class PostgresLeads:
                 UPDATE organizations SET status='NEW', updated_at=now()
                 WHERE id=ANY(%s) AND status IN ('VERIFIED','PROBABLE','RESEARCHING','CONFLICT','REJECTED')
             """, (list(changed),))
+
+            # Recheck undated map results as the six-month window advances.
+            if self.refresh_since:
+                self.db.execute("""
+                    UPDATE organizations SET status='NEW', updated_at=now()
+                    WHERE id=ANY(%s) AND status IN ('VERIFIED','PROBABLE')
+                      AND payload #>> '{finding,opened}' IS NULL
+                      AND payload #>> '{finding,opening_month}' IS NULL
+                      AND coalesce(payload->>'basis','') <> 'TELEGRAM'
+                      AND payload->>'map_since' IS DISTINCT FROM %s
+                """, (list(candidates), self.refresh_since.isoformat()))
 
             # Process unseen candidates before retries so failures cannot exhaust every run.
             paired = [org for org in changed if

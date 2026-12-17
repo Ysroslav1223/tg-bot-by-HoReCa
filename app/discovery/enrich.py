@@ -37,11 +37,14 @@ def finish(db, kind, key, status, result=None):
     """, (status, Jsonb(result), kind, key))
 
 
-def resolve_posts(db, args, posts, linked, limit):
+def cached_place(obj):
+    return Place(**{**obj, "versions": tuple(obj.get("versions", ()))})
+
+
+def resolve_posts(db, args, posts, linked, limit, since):
     initialize(db)
     budget = Budget(limit, 0)
-    provider = Provider.from_env()
-    model = provider.chat()
+    model = Provider.from_env().chat() if limit else None
     already = {p.source_url for p in linked}
     extra = []
     for url, post in posts.items():
@@ -51,19 +54,26 @@ def resolve_posts(db, args, posts, linked, limit):
         key = hashlib.sha256(f"{args.city_id}|{url}|{text}".encode()).hexdigest()
         row = db.execute("SELECT result FROM hybrid_jobs WHERE kind='post' AND job_key=%s AND status='DONE'",
                          (key,)).fetchone()
-        if row:
-            extra.extend(Place(**obj) for obj in row[0])
+        cached = row[0] if row else None
+        if isinstance(cached, dict) and cached["since"] == since.isoformat():
+            extra.extend(cached_place(obj) for obj in cached["places"])
             continue
-        if not budget.calls or not claim(db, "post", key):
+        if not row and (not budget.calls or not claim(db, "post", key)):
             continue
         try:
-            docs = {url: dict(post, text=text[:2400])}
-            mentions = extract_mentions(model, args.city, "TELEGRAM", docs, budget)
+            if row:
+                # Keep the paid extraction across days, but recheck map eligibility.
+                # Legacy cache entries mixed unfiltered cards and Telegram mentions.
+                items = cached["mentions"] if isinstance(cached, dict) else cached
+                mentions = [cached_place(obj) for obj in items if obj["source_type"] == "TELEGRAM"]
+            else:
+                docs = {url: dict(post, text=text[:2400])}
+                mentions = extract_mentions(model, args.city, "TELEGRAM", docs, budget)
             resolved = []
             for mention in mentions[:3]:
                 if not mention.name.strip() or len(mention.name) > 90:
                     continue
-                found = list(candidates(args.city_id, mention.name, 1, None, os.environ["DGIS_API_KEY"]))
+                found = list(candidates(args.city_id, mention.name, 1, since, os.environ["DGIS_API_KEY"]))
                 for card in found:
                     card = replace(card, city=args.city)
                     if normalized(card.name.split(",")[0]) != normalized(mention.name):
@@ -76,10 +86,15 @@ def resolve_posts(db, args, posts, linked, limit):
                 else:
                     # An ambiguous branch or missing address stays a lead.
                     resolved.append(mention)
-            finish(db, "post", key, "DONE", [asdict(place) for place in resolved])
+            finish(db, "post", key, "DONE", {
+                "since": since.isoformat(),
+                "mentions": [asdict(place) for place in mentions[:3]],
+                "places": [asdict(place) for place in resolved],
+            })
             extra.extend(resolved)
         except Exception as exc:
-            finish(db, "post", key, "ERROR")
+            if not row:
+                finish(db, "post", key, "ERROR")
             log.warning("Post enrichment failed: %s", type(exc).__name__)
     log.info("AI post calls: %s/%s", limit-budget.calls, limit)
     return extra

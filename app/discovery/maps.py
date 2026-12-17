@@ -54,13 +54,13 @@ def _page_result(response: httpx.Response, page: int) -> dict | None:
     return data["result"]
 
 
-def candidates(city_id: str, query: str, pages: int, since: date | None, api_key: str) -> Iterator[Place]:
+def candidates(city_id: str, query: str, pages: int, since: date, api_key: str) -> Iterator[Place]:
     params = {
         "key": api_key, "city_id": city_id,
         "type": "branch", "fields": "items.rubrics,items.contact_groups", "q": query, "page_size": 10,
     }
-    if since is not None:
-        params["opened_after_date"] = (since - timedelta(days=1)).isoformat()
+    # The API uses a strict lower bound. Include the first day of the window.
+    params["opened_after_date"] = (since - timedelta(days=1)).isoformat()
     for page in range(1, pages + 1):
         response = httpx.get("https://catalog.api.2gis.com/3.0/items",
                              params={**params, "page": page}, timeout=20)

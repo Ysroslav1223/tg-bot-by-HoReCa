@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 def candidate_view(rows, offset, category=None):
     labels = {"LOCATION_MATCH": "2ГИС и Telegram совпали, дата не установлена",
               "NEW": "ожидает проверки", "INCOMPLETE": "мало данных",
-              "RESEARCHING": "на проверке", "CONFLICT": "есть противоречия"}
+              "RESEARCHING": "на проверке", "CONFLICT": "🔴 Требует проверки · есть противоречия"}
     title = category.value if category else "Кандидаты"
     lines = [f"🔍 {title} · {rows[0][3] if rows else 0}",
              "⚠️ Открытие пока не подтверждено."]

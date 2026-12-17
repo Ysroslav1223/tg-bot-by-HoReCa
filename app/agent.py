@@ -2,7 +2,8 @@
 import argparse
 import os
 import sys
-from datetime import date
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import httpx
 import psycopg
@@ -16,8 +17,9 @@ from .discovery.storage import PostgresLeads, serialize
 
 
 def run(args, db, provider=None):
-    today = date.today()
+    today = datetime.now(ZoneInfo(os.getenv("BOT_TIMEZONE", "Europe/Kaliningrad"))).date()
     failures = []
+    refresh_since = None
     limit = args.limit
     if args.demo:
         places = demo_places()
@@ -29,7 +31,9 @@ def run(args, db, provider=None):
         places, failures = collect_local(args, today, db)
         if args.collect_only:
             return int(bool(failures))
-        research = partial(verify_pair, today=today)
+        refresh_since = cutoff(today)
+        current_maps = {p.id for p in places if p.source_type == "DGIS"}
+        research = partial(verify_pair, today=today, current_maps=current_maps)
     else:
         from .discovery.collect import collect_categories, discovery_tools
         from .discovery.research import build_graph
@@ -63,12 +67,12 @@ def run(args, db, provider=None):
 
         def maps_lookup(place):
             query = f"{place.name} {place.address}"
-            return candidates(args.city_id, query, 1, None, os.environ["DGIS_API_KEY"])
+            return candidates(args.city_id, query, 1, cutoff(today), os.environ["DGIS_API_KEY"])
 
         research = build_graph(model, budget, today, search, fetch,
                                diagnostics=True, maps_lookup=maps_lookup, search_contacts=False)
 
-    discovery = Discovery(PostgresLeads(db, demo=args.demo), research, today, diagnostics=not args.demo)
+    discovery = Discovery(PostgresLeads(db, demo=args.demo, refresh_since=refresh_since), research, today, diagnostics=not args.demo)
     count = 0
     for result in discovery.run(places, limit):
         if isinstance(result, ResearchError):
@@ -94,7 +98,7 @@ def show_diagnostics(db):
         FROM organizations o
         LEFT JOIN LATERAL (
             SELECT v.status,v.explanation FROM verification_results v
-            WHERE v.organization_id=o.id AND v.field_name IN ('discovery','opening_date','opening_month','opening_hint')
+            WHERE v.organization_id=o.id AND v.field_name IN ('discovery','opening_date','opening_month','opening_hint','map_since')
             ORDER BY v.verified_at DESC,v.id DESC LIMIT 1
         ) d ON true
         WHERE NOT o.demo

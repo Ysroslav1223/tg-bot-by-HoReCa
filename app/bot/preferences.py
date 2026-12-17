@@ -77,7 +77,7 @@ async def daily(db, choices, today: date, user_id=None, since=None):
     '''
     params = [local_now().tzinfo.key, since or today, today, [item.value for item in choices],
               cutoff(today).isoformat(), today.isoformat(), first_full_month(today), today.strftime("%Y-%m"),
-              cutoff(today).isoformat(), today.isoformat()]
+              cutoff(today).isoformat(), today.isoformat(), cutoff(today).isoformat()]
     if user_id is not None:
         params.append(user_id)
     rows = await db.execute("""
@@ -89,14 +89,36 @@ async def daily(db, choices, today: date, user_id=None, since=None):
           AND (payload #>> '{finding,opened}' BETWEEN %s AND %s
                OR (payload #>> '{finding,opened}' IS NULL
                    AND payload #>> '{finding,opening_month}' BETWEEN %s AND %s)
-               OR (status='PROBABLE' AND payload #>> '{finding,opened}' IS NULL
+               OR ((status='PROBABLE' OR payload->>'basis'='BOTH') AND payload #>> '{finding,opened}' IS NULL
                    AND payload #>> '{finding,opening_month}' IS NULL
-                   AND payload->>'opening_hint' BETWEEN %s AND %s))
+                   AND payload->>'opening_hint' BETWEEN %s AND %s)
+               OR (status='PROBABLE' AND payload->>'basis'='DGIS'
+                   AND payload #>> '{finding,opened}' IS NULL
+                   AND payload #>> '{finding,opening_month}' IS NULL
+                   AND payload->>'map_since' = %s))
           AND payload #>> '{finding,new_location}' = 'true'
     """ + exclusion + " ORDER BY last_verified_at DESC, id", params)
     records = []
     for org, payload, status in await rows.fetchall():
-        if status == "PROBABLE":
+        basis = payload.get("basis")
+        if basis in ("DGIS", "TELEGRAM", "BOTH"):
+            sources = payload.get("sources") or []
+            if not sources or (status == "VERIFIED") != (basis == "BOTH"):
+                continue
+            if basis == "BOTH" and len(set(sources)) < 2:
+                continue
+            info = payload["finding"]
+            if not info.get("opened") and not info.get("opening_month"):
+                if basis != "TELEGRAM" and payload.get("map_since") != cutoff(today).isoformat():
+                    continue
+                if basis != "DGIS":
+                    try:
+                        hint = date.fromisoformat(payload["opening_hint"])
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    if not cutoff(today) <= hint <= today:
+                        continue
+        elif status == "PROBABLE":
             info = payload["finding"]
             if payload.get("opening_hint"):
                 try:

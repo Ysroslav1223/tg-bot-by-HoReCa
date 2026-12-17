@@ -38,4 +38,5 @@ class MapCategoryTests(unittest.TestCase):
         get.return_value.status_code = 200
         get.return_value.json.return_value = {"meta": {"code": 200}, "result": {"items": items}}
         places = list(candidates("1", "кафе", 1, date(2026, 6, 16), "test"))
+        self.assertEqual(get.call_args.kwargs["params"]["opened_after_date"], "2026-06-15")
         self.assertEqual([(p.id, p.category) for p in places], [("2", Category.CAFE)])

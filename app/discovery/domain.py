@@ -53,7 +53,26 @@ class Report:
     probable: bool = False
     opening_hint: date | None = None
 
+    basis: str = ""
+    map_since: date | None = None
+
     def qualifies(self, today: date) -> bool:
+        if self.basis:
+            if not (self.finding.new_location and self.finding.category and self.place.name
+                    and self.place.address and self.sources):
+                return False
+            if self.basis in ("DGIS", "BOTH") and self.map_since != cutoff(today):
+                return False
+            if self.basis == "BOTH" and len(set(self.sources)) < 2:
+                return False
+            if self.finding.opened:
+                return cutoff(today) <= self.finding.opened <= today
+            if self.finding.opening_month:
+                return first_full_month(today) <= self.finding.opening_month <= today.strftime("%Y-%m")
+            if self.basis == "DGIS":
+                return True
+            return bool(self.opening_hint and cutoff(today) <= self.opening_hint <= today)
+
         if self.probable:
             if not (self.finding.category and self.place.name and self.place.address):
                 return False
